@@ -33,7 +33,7 @@ function spoken(words: Words): string {
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,
-    'Everything you write now is read aloud as you write it. Answer at once, in the language they speak, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
+    'Everything you write now is read aloud as you write it. Answer at once, in the language they speak, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with little thinking and no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
   ].join('\n')
 }
 
