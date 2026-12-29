@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::process::Command;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Cuts a stream of text into pieces worth saying. The first one is short, so that the answer starts early.
@@ -148,9 +149,12 @@ impl Pcm24 {
 struct Piece {
     text: String,
     samples: VecDeque<f32>,
-    begun: bool,
+    played: usize,
     complete: bool,
 }
+
+/// While the owner makes a sound that may or may not be an interruption.
+const LOW: f32 = 0.35;
 
 /// A quarter of a second.
 const FADE: usize = crate::ear::RATE / 4;
@@ -162,11 +166,21 @@ pub struct Player {
     said: Mutex<Vec<String>>,
     /// The end of a sentence cut short, getting quieter.
     fading: Mutex<VecDeque<f32>>,
+    lowered: AtomicBool,
+    volume: Mutex<Volume>,
+}
+
+struct Volume(f32);
+
+impl Default for Volume {
+    fn default() -> Self {
+        Self(1.0)
+    }
 }
 
 impl Player {
     pub fn announce(&self, text: &str) {
-        self.pieces.lock().unwrap().push_back(Piece { text: text.into(), samples: VecDeque::new(), begun: false, complete: false });
+        self.pieces.lock().unwrap().push_back(Piece { text: text.into(), samples: VecDeque::new(), played: 0, complete: false });
     }
 
     /// Adds sound to the last announced piece. False when it was cut meanwhile.
@@ -191,20 +205,32 @@ impl Player {
     pub fn fill(&self, out: &mut [f32], channels: usize) {
         let mut pieces = self.pieces.lock().unwrap();
         let mut fading = self.fading.lock().unwrap();
+        let mut volume = self.volume.lock().unwrap();
         for frame in out.chunks_mut(channels) {
             while pieces.front().is_some_and(|p| p.samples.is_empty() && p.complete) {
                 let done = pieces.pop_front().unwrap();
-                if done.begun {
+                if done.played > 0 {
                     self.said.lock().unwrap().push(done.text);
                 }
             }
             let sample = pieces.front_mut().and_then(|p| {
                 let s = p.samples.pop_front();
-                p.begun |= s.is_some();
+                p.played += s.is_some() as usize;
                 s
             });
-            frame.fill(fading.pop_front().or(sample).unwrap_or(0.0));
+            volume.0 += (if self.lowered.load(Ordering::Relaxed) { LOW } else { 1.0 } - volume.0) * 0.001;
+            frame.fill(fading.pop_front().or(sample.map(|s| s * volume.0)).unwrap_or(0.0));
         }
+    }
+
+    /// Speaks lower, as one does when the other seems about to talk.
+    pub fn lower(&self, low: bool) {
+        self.lowered.store(low, Ordering::Relaxed);
+    }
+
+    /// Enough of the current sentence has been played for the owner to have noticed it.
+    pub fn noticed(&self) -> bool {
+        self.pieces.lock().unwrap().front().is_some_and(|p| p.played > crate::ear::RATE * 2 / 5)
     }
 
     pub fn busy(&self) -> bool {
@@ -214,7 +240,7 @@ impl Player {
     /// Fades out quickly. Returns what was not heard in full: the sentence cut in the middle, then those that were waiting.
     pub fn cut(&self) -> Vec<String> {
         let mut pieces = self.pieces.lock().unwrap();
-        if let Some(piece) = pieces.front().filter(|p| p.begun) {
+        if let Some(piece) = pieces.front().filter(|p| p.played > 0) {
             let length = piece.samples.len().min(FADE);
             *self.fading.lock().unwrap() = piece.samples.iter().take(length).enumerate().map(|(i, s)| s * (1.0 - i as f32 / length as f32)).collect();
         }

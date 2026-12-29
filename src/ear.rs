@@ -8,8 +8,12 @@ const FRAME: usize = RATE / 50; // 20 ms
 const START: usize = 6;
 /// A pause long enough to start transcribing, in case it is the end.
 const PAUSE: usize = 10;
-/// Silence that ends a turn.
-const END: usize = 35;
+/// Silence that ends a turn when the sentence is complete.
+const SILENCE: usize = 45;
+/// Silence that ends it anyway.
+const END: usize = 110;
+/// This much voice is someone who wants to speak, not an "ok" or a "hmm".
+const INSISTS: usize = 25;
 /// Kept from before the first loud frame, so that the first syllable is not cut.
 const LEAD: usize = 15;
 
@@ -21,6 +25,10 @@ pub enum Heard {
     Speech(Vec<f32>),
     /// Everything said so far in this turn. It may go on.
     Pause(Vec<f32>),
+    /// They have been talking for more than a word.
+    Insists,
+    /// The turn is over if the sentence is complete: then `finish` must be called.
+    Silence,
     /// The turn is over. Nothing was added since the last `Pause`.
     End,
 }
@@ -31,6 +39,7 @@ pub struct Ear {
     turn: Vec<f32>,
     loud: usize,
     quiet: usize,
+    voiced: usize,
     talking: bool,
     /// How much of the turn has been given as `Speech`.
     given: usize,
@@ -71,6 +80,7 @@ impl Ear {
             if self.loud >= START {
                 self.talking = true;
                 self.quiet = 0;
+                self.voiced = START;
                 return Some(Heard::Start);
             }
             let keep = (LEAD + START) * FRAME;
@@ -81,19 +91,26 @@ impl Ear {
         }
         if loud {
             self.quiet = 0;
-            return None;
+            self.voiced += 1;
+            return (self.voiced == INSISTS).then_some(Heard::Insists);
         }
         self.quiet += 1;
         match self.quiet {
             PAUSE => Some(Heard::Pause(self.turn.clone())),
+            SILENCE => Some(Heard::Silence),
             END => {
-                self.turn.clear();
-                self.given = 0;
-                (self.talking, self.loud, self.quiet) = (false, 0, 0);
+                self.finish();
                 Some(Heard::End)
             }
             _ => None,
         }
+    }
+
+    /// Ready for the next turn.
+    pub fn finish(&mut self) {
+        self.turn.clear();
+        self.given = 0;
+        (self.talking, self.loud, self.quiet) = (false, 0, 0);
     }
 }
 
@@ -131,23 +148,24 @@ mod tests {
         (0..RATE / 1000 * ms).map(|i| (i as f32 * 0.05).sin() * level).collect()
     }
     fn names(heard: &[Heard]) -> Vec<&'static str> {
-        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::End => Some("end"), Heard::Speech(_) => None }).collect()
+        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::Insists => Some("insists"), Heard::Silence => Some("silence"), Heard::End => Some("end"), Heard::Speech(_) => None }).collect()
     }
 
     #[test]
     fn a_sentence_with_a_hesitation_is_one_turn() {
         let mut ear = Ear::default();
-        let audio = [sound(500, 0.0), sound(600, 0.004), sound(400, 0.0), sound(600, 0.004), sound(900, 0.0)].concat();
+        let audio = [sound(500, 0.0), sound(600, 0.004), sound(400, 0.0), sound(600, 0.004), sound(1000, 0.0)].concat();
         // Fed in odd pieces, as an audio device does.
         let heard: Vec<Heard> = audio.chunks(501).flat_map(|c| ear.hear(c)).collect();
-        assert_eq!(names(&heard), ["start", "pause", "pause", "end"]);
+        assert_eq!(names(&heard), ["start", "insists", "pause", "pause", "silence"]);
         let last = heard.iter().rposition(|h| matches!(h, Heard::Pause(_))).unwrap();
         let Heard::Pause(all) = &heard[last] else { unreachable!() };
         let live: Vec<f32> = heard[..last].iter().flat_map(|h| if let Heard::Speech(s) = h { s.clone() } else { vec![] }).collect();
         assert_eq!(&live, all, "given as it came, nothing missing or repeated");
         let seconds = all.len() as f32 / RATE as f32;
         assert!((1.9..2.4).contains(&seconds), "both halves and a little silence: {seconds}");
-        assert_eq!(names(&ear.hear(&[sound(300, 0.004), sound(900, 0.0)].concat())), ["start", "pause", "end"], "ready for the next one");
+        ear.finish();
+        assert_eq!(names(&ear.hear(&[sound(300, 0.004), sound(2300, 0.0)].concat())), ["start", "pause", "silence", "end"], "ready for the next one, a short one");
     }
 
     #[test]

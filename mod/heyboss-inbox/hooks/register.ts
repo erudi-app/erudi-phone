@@ -24,11 +24,12 @@ function prompt(line: string): Entry {
   return { id: event.event, text: `${from} (follow the heyboss skill): ${line}` }
 }
 
-type Words = { answer: number; said: string; interrupted?: string; opening_not_said?: string }
+type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; opening_not_said?: string }
 
 function spoken(words: Words): string {
   const notes = []
   if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
+  if (words.continued) notes.push('You answered before they had finished, and they did not hear you. These are their whole words, put back together: they replace the beginning you already have.')
   if (words.opening_not_said) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
   return [
     `Live phone call. The owner says: "${words.said}"`,

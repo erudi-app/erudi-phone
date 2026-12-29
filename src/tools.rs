@@ -1,15 +1,17 @@
 //! What a call listens and speaks with: Mistral, with Whisper on this Mac when it does not answer.
 
-use crate::config::Config;
+use crate::config::{Config, state_dir};
 use crate::conversation::Tools;
-use crate::ear::{Level, RATE};
+use crate::ear::{Level, RATE, for_recognition};
 use crate::live::Live;
-use crate::recognizer::Recognizer;
+use crate::recognizer::{Recognizer, wav};
 use crate::speaker::{Voice, mistral_key};
 use anyhow::Result;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Prices of Mistral: a million characters read aloud, a minute listened to.
 const SPEAKING_USD: f64 = 13.0;
@@ -29,6 +31,17 @@ pub struct CallTools {
     level: Mutex<Level>,
     characters: AtomicUsize,
     samples: AtomicUsize,
+    /// Where this call is kept, and the number of the turn.
+    kept: Option<PathBuf>,
+    turn: AtomicUsize,
+}
+
+fn folder() -> Result<PathBuf> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let dir = state_dir().join("calls").join(now.to_string());
+    std::fs::create_dir_all(&dir)?;
+    std::fs::set_permissions(state_dir().join("calls"), std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
 }
 
 fn connect(config: &Config) -> Option<Live> {
@@ -45,6 +58,7 @@ impl CallTools {
         Ok(Self {
             config: config.clone(), voice: Voice::new(config)?, live: Mutex::new(live.map(Arc::new)), next: Arc::default(), connecting: Arc::default(),
             whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), samples: AtomicUsize::new(0),
+            kept: config.record_calls.then(folder).transpose()?, turn: AtomicUsize::new(0),
         })
     }
 
@@ -78,6 +92,13 @@ impl Tools for CallTools {
     }
 
     fn recognize(&self, turn: &[f32]) -> Result<String> {
+        if let Some(dir) = &self.kept {
+            // The same turn is given again when it goes on: the last one is whole.
+            let name = format!("{:03}.wav", self.turn.load(Ordering::Relaxed));
+            if let Err(e) = wav(&for_recognition(turn)).and_then(|w| Ok(std::fs::write(dir.join(name), w)?)) {
+                eprintln!("recording: {e:#}");
+            }
+        }
         let live = self.live.lock().unwrap().clone();
         if let Some(live) = live {
             live.hurry();
@@ -96,6 +117,7 @@ impl Tools for CallTools {
     }
 
     fn next_turn(&self) {
+        self.turn.fetch_add(1, Ordering::Relaxed);
         let mut live = self.live.lock().unwrap();
         if let Some(new) = self.next.lock().unwrap().take() {
             *live = Some(Arc::new(new));

@@ -22,6 +22,8 @@ pub struct Config {
     pub language: Option<String>,
     /// Mistral model that listens during calls. Without it, Whisper does, on this Mac.
     pub mistral_ear: Option<String>,
+    /// Keeps the owner's side of calls in the state directory, to compare recognisers. Off unless asked for.
+    pub record_calls: bool,
     /// Names and words to recognise.
     pub vocabulary: Vec<String>,
     /// Voice of calls: a Mistral voice (key in the keychain, service "heyboss-mistral"), or a macOS one.

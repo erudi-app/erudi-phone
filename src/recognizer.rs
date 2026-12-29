@@ -73,7 +73,7 @@ fn context(samples: usize) -> usize {
     (samples / 320 + 250).clamp(768, 1500)
 }
 
-fn wav(pcm: &[i16]) -> Result<Vec<u8>> {
+pub fn wav(pcm: &[i16]) -> Result<Vec<u8>> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     let mut wav = hound::WavWriter::new(&mut bytes, hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int })?;
     for s in pcm {
