@@ -1,6 +1,6 @@
 [package]
 name = "heyboss"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 description = "Lets a coding agent reach its owner over iMessage and get the replies as they arrive."

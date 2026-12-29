@@ -471,33 +471,88 @@ fn attachments_are_reported() {
 // ---- voice messages
 
 #[test]
-fn a_voice_message_is_announced_at_once_then_transcribed() {
+fn a_voice_message_is_one_event_with_its_transcript() {
     let (world, core) = start();
     ask(&core, "Ship it?");
+    ask(&core, "And that?");
+    core.set_topic(2, "closed").unwrap();
     world.pass(5.0);
     let guid = world.receive("", |m| (m.voice, m.attachments) = (true, 1));
-    let first = events(&core)[0].clone();
-    assert_eq!((first["type"].as_str(), first["transcript"].as_str(), ids(&first["topics"])), (Some("voice"), Some("pending"), vec![1]));
-    assert_eq!(core.next_voice().unwrap().as_ref(), Some(&guid));
+    assert!(events(&core).is_empty());
+    assert!(waiting(&core).is_empty(), "it is an answer already: no reminder while it is being transcribed");
+    core.ingest().unwrap();
     core.transcribed(&guid, " Yes, ship it. ", "whisper").unwrap();
+    let all = events(&core);
+    let e = &all[0];
+    assert_eq!((all.len(), e["type"].as_str(), e["text"].as_str(), ids(&e["topics"])), (1, Some("voice"), Some("Yes, ship it."), vec![1]));
+    assert!(e["note"].as_str().unwrap().contains("may contain errors") && e.get("transcript").is_none());
+    assert_eq!((e["transcribed_by"].as_str(), core.next_voice().unwrap()), (Some("whisper"), None));
+}
+
+#[test]
+fn a_slow_transcript_is_announced_first() {
+    let (world, core) = start();
+    let guid = world.receive("", |m| m.voice = true);
+    core.ingest().unwrap();
+    world.pass(ANNOUNCE_AFTER - 1.0);
+    assert!(events(&core).is_empty());
+    world.pass(1.0);
+    let first = events(&core)[0].clone();
+    assert_eq!((first["type"].as_str(), first["transcript"].as_str()), (Some("voice"), Some("pending")));
+    world.pass(600.0);
+    assert_eq!(events(&core).len(), 1);
+    core.transcribed(&guid, "Yes", "whisper").unwrap();
     let second = events(&core)[1].clone();
-    assert_eq!((second["type"].as_str(), second["text"].as_str(), &second["voice_event"]), (Some("transcript"), Some("Yes, ship it."), &first["event"]));
-    assert_eq!(core.next_voice().unwrap(), None);
+    assert_eq!((second["type"].as_str(), second["text"].as_str(), &second["voice_event"]), (Some("transcript"), Some("Yes"), &first["event"]));
+    assert!(second["note"].is_string());
+}
+
+#[test]
+fn a_voice_message_survives_a_restart_before_its_transcript() {
+    let world = World(Arc::new(Mutex::new(State { now: 1_800_000_000.0, ..Default::default() })));
+    let dir = tempfile::tempdir().unwrap();
+    let db = || Connection::open(dir.path().join("db")).unwrap();
+    let guid = world.receive("", |m| m.voice = true);
+    open(&world, db()).ingest().unwrap();
+    let core = open(&world, db());
+    core.ingest().unwrap();
+    assert_eq!(core.next_voice().unwrap().as_ref(), Some(&guid));
+    core.transcribed(&guid, "Yes", "apple").unwrap();
+    assert_eq!(events(&core)[0]["text"], "Yes");
 }
 
 #[test]
 fn a_voice_message_that_cannot_be_transcribed_is_given_up_after_three_tries() {
+    for (wait, expected) in [(0.0, vec!["voice"]), (ANNOUNCE_AFTER, vec!["voice", "transcript_failed"])] {
+        let (world, core) = start();
+        let guid = world.receive("", |m| m.voice = true);
+        core.ingest().unwrap();
+        world.pass(wait);
+        core.ingest().unwrap();
+        for _ in 0..2 {
+            core.transcription_failed(&guid, "broken").unwrap();
+            assert!(core.next_voice().unwrap().is_none());
+            world.pass(61.0);
+            assert!(core.next_voice().unwrap().is_some());
+        }
+        core.transcription_failed(&guid, "broken").unwrap();
+        let last = core.unseen().unwrap().pop().unwrap();
+        assert_eq!((core.next_voice().unwrap(), kinds(&core), last["error"].as_str()), (None, expected.iter().map(|s| s.to_string()).collect(), Some("broken")));
+    }
+}
+
+#[test]
+fn apple_gets_a_moment_before_a_model_is_loaded() {
     let (world, core) = start();
     let guid = world.receive("", |m| m.voice = true);
     core.ingest().unwrap();
-    for _ in 0..2 {
-        core.transcription_failed(&guid, "broken").unwrap();
-        assert!(core.next_voice().unwrap().is_none());
-        world.pass(61.0);
-        assert!(core.next_voice().unwrap().is_some());
-    }
-    core.transcription_failed(&guid, "broken").unwrap();
-    assert_eq!((core.next_voice().unwrap(), kinds(&core)), (None, vec!["voice".to_string(), "transcript_failed".to_string()]));
+    assert!(core.wait_for_apple(&guid).unwrap());
+    assert!(core.next_voice().unwrap().is_none());
+    world.pass(2.0);
+    assert!(core.next_voice().unwrap().is_some());
+    world.pass(APPLE_FIRST);
+    assert!(!core.wait_for_apple(&guid).unwrap());
+    assert!(core.next_voice().unwrap().is_some());
 }
 
 #[test]
@@ -515,7 +570,7 @@ fn a_voice_message_without_audio_does_not_hold_up_the_next_one() {
     assert_eq!(core.next_voice().unwrap().as_ref(), Some(&stuck));
     world.pass(3600.0);
     core.voice_missing(&stuck).unwrap();
-    assert_eq!((core.next_voice().unwrap(), kinds(&core).pop().unwrap().as_str()), (None, "transcript_failed"));
+    assert_eq!((core.next_voice().unwrap(), kinds(&core).pop().unwrap().as_str()), (None, "voice"));
 }
 
 // ---- reminders
@@ -719,6 +774,8 @@ fn every_event_wakes_the_same_listener_once() {
     assert_eq!(listener.next()["type"], "send_failed");
     let guid = world.receive("", |m| m.voice = true);
     core.ingest().unwrap();
+    world.pass(ANNOUNCE_AFTER);
+    core.ingest().unwrap();
     assert_eq!(listener.next()["type"], "voice");
     core.transcribed(&guid, "x", "whisper").unwrap();
     assert_eq!(listener.next()["type"], "transcript");
@@ -762,6 +819,7 @@ fn takes_over_the_previous_database() {
         CREATE TABLE sends(id INTEGER PRIMARY KEY, guid TEXT, text TEXT, state TEXT, error INTEGER, sent_at REAL);
         CREATE TABLE send_topics(send_id INTEGER, topic_id INTEGER);
         CREATE TABLE events(id INTEGER PRIMARY KEY, key TEXT UNIQUE, data TEXT, seen INTEGER DEFAULT 0);
+        CREATE TABLE voices(guid TEXT PRIMARY KEY, event INTEGER, state TEXT, tries INTEGER DEFAULT 0, since REAL, next_try REAL DEFAULT 0);
         INSERT INTO topics VALUES(4,'Ship it?','waiting',1799999000); INSERT INTO sends VALUES(9,'G9','Ship it?','delivered',0,1799999000);
         INSERT INTO send_topics VALUES(9,4); INSERT INTO events VALUES(1,'R101:reply','{\"type\":\"reply\"}',1),(2,'R102:reply','{\"type\":\"reply\"}',1);").unwrap();
     world.receive("already handled", |_| ());

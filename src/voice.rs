@@ -34,6 +34,9 @@ fn next(core: &Core, config: &Config) -> Result<Option<Duration>> {
     if let Some(text) = transcript {
         return core.transcribed(&guid, &text, "apple").map(|()| None);
     }
+    if core.wait_for_apple(&guid)? {
+        return Ok(None);
+    }
     let Some(file) = file else { return core.voice_missing(&guid).map(|()| None) };
     match transcribe(config, &file) {
         Ok(None) => return Ok(Some(LOCK_RETRY)),

@@ -14,7 +14,7 @@ heyboss close 3 / heyboss reopen 3
 
 - **Event-driven.** The kernel wakes the service when Messages writes. Nothing polls the agent, nothing costs tokens while waiting.
 - **Nothing gets lost.** An event comes back until it is marked `seen`. A message whose fate is unknown is never sent twice.
-- **Voice messages** are announced at once, then transcribed: with Apple's transcript when the Mac has it, otherwise locally with Whisper.
+- **Voice messages** arrive as text, marked as an automatic transcript: Apple's when the Mac has it, otherwise made locally with Whisper. If the text takes more than 30 seconds, the message is announced first.
 - **One permission, one program.** Only the background service gets Full Disk Access, not your terminal nor the agent. It lends that access to the commands named in its settings (`gate`, `model_lock`, `whisper-cli`), so only name programs you trust.
 
 ## Requirements

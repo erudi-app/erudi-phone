@@ -26,6 +26,11 @@ const LOOK_BACK: i64 = 50;
 const EDIT_WINDOW: f64 = 86_400.0;
 /// Messages fills a new row in several steps: an empty one is given this long.
 const SETTLE: f64 = 15.0;
+/// A voice message is one event with its text, unless the text takes longer than this.
+pub const ANNOUNCE_AFTER: f64 = 30.0;
+/// Apple's transcript often comes a moment after the message: no need to load a model before that.
+pub const APPLE_FIRST: f64 = 10.0;
+const TRANSCRIPT_NOTE: &str = "voice message, transcribed automatically: it may contain errors";
 /// The audio of a voice message can take a while to arrive.
 const VOICE_FILE: f64 = 3600.0;
 
@@ -64,7 +69,7 @@ CREATE TABLE IF NOT EXISTS topics(id INTEGER PRIMARY KEY, text TEXT, state TEXT,
 CREATE TABLE IF NOT EXISTS sends(id INTEGER PRIMARY KEY, guid TEXT, text TEXT, state TEXT, error INTEGER, sent_at REAL);
 CREATE TABLE IF NOT EXISTS send_topics(send_id INTEGER, topic_id INTEGER);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, key TEXT UNIQUE, data TEXT, seen INTEGER DEFAULT 0);
-CREATE TABLE IF NOT EXISTS voices(guid TEXT PRIMARY KEY, event INTEGER, state TEXT, tries INTEGER DEFAULT 0, since REAL, next_try REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS voices(guid TEXT PRIMARY KEY, event INTEGER, state TEXT, tries INTEGER DEFAULT 0, since REAL, next_try REAL DEFAULT 0, data TEXT);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value INTEGER);";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,6 +132,19 @@ fn add_event(db: &Connection, key: &str, data: &Value, seen: bool) -> rusqlite::
     Ok((new > 0).then(|| db.last_insert_rowid()))
 }
 
+/// Never leaves a voice message unnoticed because its text is late.
+fn announce_late_voices(db: &Connection, now: f64) -> Result<bool> {
+    let late: Vec<(String, String)> = db.prepare_cached("SELECT guid, data FROM voices WHERE state='waiting' AND event IS NULL AND data IS NOT NULL AND since<=?")?
+        .query_map([now - ANNOUNCE_AFTER], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (guid, data) in &late {
+        let mut event: Value = serde_json::from_str(data)?;
+        event["transcript"] = "pending".into();
+        let id = add_event(db, &format!("{guid}:voice"), &event, false)?;
+        db.execute("UPDATE voices SET event=? WHERE guid=?", params![id, guid])?;
+    }
+    Ok(!late.is_empty())
+}
+
 pub fn iso(t: f64) -> String {
     chrono::DateTime::from_timestamp_millis((t * 1000.0) as i64)
         .map(|d| d.with_timezone(&chrono::Local).to_rfc3339_opts(chrono::SecondsFormat::Secs, false)).unwrap_or_default()
@@ -142,6 +160,9 @@ impl Core {
     pub fn new(db: Connection, phone: Box<dyn Phone>, host: Box<dyn Host>, (sender, account): (String, String), reminder: String, start: i64) -> Result<Self> {
         db.busy_timeout(Duration::from_secs(10))?;
         db.execute_batch(SCHEMA)?;
+        if db.prepare("SELECT data FROM voices").is_err() {
+            db.execute_batch("ALTER TABLE voices ADD COLUMN data TEXT")?; // databases from before 0.2
+        }
         if meta(&db, "floor")?.is_none() {
             set_meta(&db, "floor", start)?;
             set_meta(&db, "cursor", start)?;
@@ -315,7 +336,7 @@ impl Core {
         let messages = self.phone.messages(floor.max(cursor - LOOK_BACK), last_read.min(now) - EDIT_WINDOW)?;
         let tx = db.transaction()?;
         tx.execute("UPDATE sends SET state='uncertain' WHERE state='sending' AND sent_at<?", [now - STALE_SEND])?;
-        let mut news = false;
+        let mut news = announce_late_voices(&tx, now)?;
         for message in messages.iter().filter(|m| m.rowid > floor) {
             news |= self.ingest_one(&tx, message)?;
         }
@@ -344,8 +365,9 @@ impl Core {
             db.query_row("SELECT count(*) FROM events WHERE key=?", [format!("{}:{kind}", m.guid)], |r| Ok(r.get::<_, i64>(0)? > 0))
         };
         let kind = if m.reaction.is_some() { "reaction" } else if m.voice { "voice" } else { "reply" };
-        // A voice message was once reported as a plain reply.
-        let first = !(known(kind)? || known("reply")?);
+        // A voice message was once reported as a plain reply; now it waits in its own table for its text.
+        let queued = db.query_row("SELECT count(*) FROM voices WHERE guid=?", [&m.guid], |r| r.get::<_, i64>(0))? > 0;
+        let first = !(queued || known(kind)? || known("reply")?);
         let change = if m.unsent { "unsent" } else { "edited" };
         let edit_key = format!("{}:edited:{}", m.guid, m.edited_at);
         let received = iso(m.at);
@@ -371,9 +393,7 @@ impl Core {
         if let Some(reaction) = &m.reaction {
             event["reaction"] = reaction.kind.clone().into();
         }
-        if m.voice {
-            event["transcript"] = "pending".into();
-        } else if m.attachments > 0 {
+        if !m.voice && m.attachments > 0 {
             event["attachments"] = m.attachments.into();
         }
         if m.unreadable {
@@ -381,10 +401,11 @@ impl Core {
         }
         event["topics"] = brief(&settled);
         event["still_waiting"] = brief(&topics(db, "waiting")?);
-        let id = add_event(db, &format!("{}:{kind}", m.guid), &event, false)?;
         if m.voice {
-            db.execute("INSERT OR IGNORE INTO voices(guid,event,state,since) VALUES(?,?,'waiting',?)", params![m.guid, id, self.host.now()])?;
+            db.execute("INSERT INTO voices(guid,state,since,data) VALUES(?,'waiting',?,?)", params![m.guid, self.host.now(), event.to_string()])?;
+            return Ok(false); // reported with its text, or by `announce_late_voices`
         }
+        add_event(db, &format!("{}:{kind}", m.guid), &event, false)?;
         Ok(true)
     }
 
@@ -410,7 +431,7 @@ impl Core {
 
     /// A voice message to transcribe now. One that has to wait never holds up the others.
     pub fn next_voice(&self) -> Result<Option<String>> {
-        Ok(self.db().query_row("SELECT guid FROM voices WHERE state='waiting' AND next_try<=? ORDER BY next_try, event LIMIT 1", [self.host.now()], |r| r.get(0)).optional()?)
+        Ok(self.db().query_row("SELECT guid FROM voices WHERE state='waiting' AND next_try<=? ORDER BY next_try, since, rowid LIMIT 1", [self.host.now()], |r| r.get(0)).optional()?)
     }
 
     /// Apple's transcript when there is one, otherwise the audio file once it has arrived.
@@ -420,7 +441,7 @@ impl Core {
     }
 
     pub fn transcribed(&self, guid: &str, text: &str, by: &str) -> Result<()> {
-        self.finish_voice(guid, "done", json!({"type": "transcript", "text": text.trim(), "by": by}))
+        self.finish_voice(guid, "done", "transcript", json!({"text": text.trim(), "transcribed_by": by, "note": TRANSCRIPT_NOTE}))
     }
 
     /// Gives up after three real failures; waiting for the lock or the file is not one.
@@ -430,7 +451,7 @@ impl Core {
             db.execute("UPDATE voices SET tries=tries+1, next_try=? WHERE guid=?", params![self.host.now() + 60.0, guid])?;
             db.query_row("SELECT tries FROM voices WHERE guid=?", [guid], |r| r.get(0))?
         };
-        if tries < 3 { Ok(()) } else { self.finish_voice(guid, "failed", json!({"type": "transcript_failed", "error": why})) }
+        if tries < 3 { Ok(()) } else { self.finish_voice(guid, "failed", "transcript_failed", json!({"transcript": "failed", "error": why})) }
     }
 
     /// The audio has not arrived yet: look again shortly, but not forever.
@@ -438,20 +459,33 @@ impl Core {
         let now = self.host.now();
         let since: f64 = self.db().query_row("SELECT since FROM voices WHERE guid=?", [guid], |r| r.get(0))?;
         if now - since > VOICE_FILE {
-            return self.finish_voice(guid, "failed", json!({"type": "transcript_failed", "error": "the audio never arrived on this Mac"}));
+            return self.finish_voice(guid, "failed", "transcript_failed", json!({"transcript": "failed", "error": "the audio never arrived on this Mac"}));
         }
         self.db().execute("UPDATE voices SET next_try=? WHERE guid=?", params![now + 20.0, guid])?;
         Ok(())
     }
 
-    fn finish_voice(&self, guid: &str, state: &str, mut event: Value) -> Result<()> {
+    /// True while Apple's transcript may still arrive.
+    pub fn wait_for_apple(&self, guid: &str) -> Result<bool> {
+        let now = self.host.now();
+        Ok(self.db().execute("UPDATE voices SET next_try=? WHERE guid=? AND since>?", params![now + 1.0, guid, now - APPLE_FIRST])? > 0)
+    }
+
+    /// One complete event, or a second one when the message was already announced without its text.
+    fn finish_voice(&self, guid: &str, state: &str, second: &str, outcome: Value) -> Result<()> {
         {
             let mut db = self.db();
             let tx = db.transaction()?;
-            let origin: Option<i64> = tx.query_row("SELECT event FROM voices WHERE guid=?", [guid], |r| r.get(0))?;
-            event["voice_event"] = origin.into();
+            let (announced, data): (Option<i64>, Option<String>) = tx.query_row("SELECT event, data FROM voices WHERE guid=?", [guid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut event = match (announced, data) {
+                (None, Some(data)) => serde_json::from_str(&data)?,
+                (origin, _) => json!({"type": second, "voice_event": origin}),
+            };
+            if let (Value::Object(event), Value::Object(outcome)) = (&mut event, outcome) {
+                event.extend(outcome);
+            }
             tx.execute("UPDATE voices SET state=? WHERE guid=?", [state, guid])?;
-            add_event(&tx, &format!("{guid}:transcript"), &event, false)?;
+            add_event(&tx, &format!("{guid}:{}", if announced.is_some() { "transcript" } else { "voice" }), &event, false)?;
             tx.commit()?;
         }
         self.changed.notify_all();
