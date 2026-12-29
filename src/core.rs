@@ -28,9 +28,6 @@ const EDIT_WINDOW: f64 = 86_400.0;
 const SETTLE: f64 = 15.0;
 /// A voice message is one event with its text, unless the text takes longer than this.
 pub const ANNOUNCE_AFTER: f64 = 30.0;
-/// Apple's transcript often comes a moment after the message: no need to load a model before that.
-pub const APPLE_FIRST: f64 = 10.0;
-const TRANSCRIPT_NOTE: &str = "voice message, transcribed automatically: it may contain errors";
 /// The audio of a voice message can take a while to arrive.
 const VOICE_FILE: f64 = 3600.0;
 
@@ -434,14 +431,19 @@ impl Core {
         Ok(self.db().query_row("SELECT guid FROM voices WHERE state='waiting' AND next_try<=? ORDER BY next_try, since, rowid LIMIT 1", [self.host.now()], |r| r.get(0)).optional()?)
     }
 
-    /// Apple's transcript when there is one, otherwise the audio file once it has arrived.
-    pub fn voice(&self, guid: &str) -> Result<(Option<String>, Option<PathBuf>)> {
+    /// Apple's transcript and the audio file, when they have arrived, and how long ago the message did.
+    pub fn voice(&self, guid: &str) -> Result<(Option<String>, Option<PathBuf>, f64)> {
         let voice = self.phone.voice(guid)?;
-        Ok((voice.transcript, voice.path))
+        let since: f64 = self.db().query_row("SELECT since FROM voices WHERE guid=?", [guid], |r| r.get(0))?;
+        Ok((voice.transcript, voice.path, self.host.now() - since))
     }
 
     pub fn transcribed(&self, guid: &str, text: &str, by: &str) -> Result<()> {
-        self.finish_voice(guid, "done", "transcript", json!({"text": text.trim(), "transcribed_by": by, "note": TRANSCRIPT_NOTE}))
+        let note = match by {
+            "apple" => "voice message, transcribed by Apple because Whisper was not available: expect errors, above all in long messages",
+            _ => "voice message, transcribed automatically: it may contain errors",
+        };
+        self.finish_voice(guid, "done", "transcript", json!({"text": text.trim(), "transcribed_by": by, "note": note}))
     }
 
     /// Gives up after three real failures; waiting for the lock or the file is not one.
@@ -463,12 +465,6 @@ impl Core {
         }
         self.db().execute("UPDATE voices SET next_try=? WHERE guid=?", params![now + 20.0, guid])?;
         Ok(())
-    }
-
-    /// True while Apple's transcript may still arrive.
-    pub fn wait_for_apple(&self, guid: &str) -> Result<bool> {
-        let now = self.host.now();
-        Ok(self.db().execute("UPDATE voices SET next_try=? WHERE guid=? AND since>?", params![now + 1.0, guid, now - APPLE_FIRST])? > 0)
     }
 
     /// One complete event, or a second one when the message was already announced without its text.

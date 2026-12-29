@@ -27,6 +27,7 @@ pub(crate) struct State {
     opened: usize,
     on_open: Option<Hook>,
     pub(crate) on_send: Option<Hook>,
+    pub(crate) voice: Option<Voice>,
 }
 
 impl World {
@@ -39,7 +40,7 @@ impl World {
             hook(self);
         }
     }
-    fn pass(&self, seconds: f64) {
+    pub(crate) fn pass(&self, seconds: f64) {
         self.at(|s| s.now += seconds);
     }
     fn sent(&self) -> Vec<String> {
@@ -79,7 +80,7 @@ impl Phone for World {
         })
     }
     fn voice(&self, _: &str) -> Result<Voice> {
-        Ok(Voice { path: None, transcript: None })
+        self.at(|s| s.voice.clone().ok_or_else(|| anyhow!("no attachment")))
     }
     fn newest(&self) -> Result<i64> {
         self.at(|s| if s.broken { Err(anyhow!("no access")) } else { Ok(s.newest.unwrap_or(1000)) })
@@ -539,20 +540,6 @@ fn a_voice_message_that_cannot_be_transcribed_is_given_up_after_three_tries() {
         let last = core.unseen().unwrap().pop().unwrap();
         assert_eq!((core.next_voice().unwrap(), kinds(&core), last["error"].as_str()), (None, expected.iter().map(|s| s.to_string()).collect(), Some("broken")));
     }
-}
-
-#[test]
-fn apple_gets_a_moment_before_a_model_is_loaded() {
-    let (world, core) = start();
-    let guid = world.receive("", |m| m.voice = true);
-    core.ingest().unwrap();
-    assert!(core.wait_for_apple(&guid).unwrap());
-    assert!(core.next_voice().unwrap().is_none());
-    world.pass(2.0);
-    assert!(core.next_voice().unwrap().is_some());
-    world.pass(APPLE_FIRST);
-    assert!(!core.wait_for_apple(&guid).unwrap());
-    assert!(core.next_voice().unwrap().is_some());
 }
 
 #[test]
