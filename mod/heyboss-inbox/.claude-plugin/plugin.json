@@ -1,0 +1,14 @@
+{
+  "name": "heyboss-inbox",
+  "version": "0.1.0",
+  "description": "Puts the owner's iMessages into one Claude Code session as soon as they arrive.",
+  "license": "MIT",
+  "userConfig": {
+    "session": {
+      "type": "string",
+      "title": "Session name",
+      "description": "Only the session with this name receives the messages.",
+      "default": "ORCHESTRATOR"
+    }
+  }
+}

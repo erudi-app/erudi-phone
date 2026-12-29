@@ -1,0 +1,86 @@
+mod config;
+mod core;
+mod imessage;
+mod process;
+mod service;
+mod voice;
+
+use clap::{Parser, Subcommand};
+use service::Request;
+use std::io::Read;
+
+/// Reach the owner of this Mac over iMessage. Output is one JSON object per line.
+#[derive(Parser)]
+#[command(version, after_help = "Exit codes: 0 ok, 1 failed, 3 sending is switched off, 4 uncertain (do not send again), 5 looks like a loop.")]
+struct Cli {
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Send a message; opens a topic, reminded hourly until answered
+    Send {
+        /// Message text, or - to read it from standard input
+        text: String,
+        /// Follow up on an existing topic instead of opening one
+        #[arg(long)]
+        topic: Option<i64>,
+        /// Plain information: no topic, no reminder
+        #[arg(long)]
+        no_reply: bool,
+    },
+    /// Open topics, unseen events and last message
+    Status,
+    /// Mark a topic as settled
+    Close { topic: i64 },
+    /// Put a topic back to waiting
+    Reopen { topic: i64 },
+    /// Print one line per event as it arrives (used by the Claude Code mod)
+    Listen,
+    /// Mark an event as delivered to the conversation (used by the Claude Code mod)
+    Seen { event: i64 },
+    /// Load the background service
+    Install {
+        /// Conversation with the owner, as numbered in the Messages database
+        #[arg(long)]
+        chat_id: Option<i64>,
+    },
+    /// Remove the background service, keep the history
+    Uninstall,
+    #[command(hide = true)]
+    Service,
+}
+
+fn main() {
+    let code = run(Cli::parse().command).unwrap_or_else(|e| {
+        println!("{}", serde_json::json!({"error": format!("{e:#}")}));
+        eprintln!("{e:#}");
+        1
+    });
+    std::process::exit(code);
+}
+
+fn run(command: Cmd) -> anyhow::Result<i32> {
+    let show = |value| {
+        println!("{value}");
+        Ok(0)
+    };
+    match command {
+        Cmd::Send { mut text, topic, no_reply } => {
+            if text == "-" {
+                text.clear();
+                std::io::stdin().read_to_string(&mut text)?;
+            }
+            service::ask(&Request::Send { text, topic, reply: !no_reply })
+        }
+        Cmd::Status => service::ask(&Request::Status),
+        Cmd::Close { topic } => service::ask(&Request::Close { topic }),
+        Cmd::Reopen { topic } => service::ask(&Request::Reopen { topic }),
+        Cmd::Listen => service::ask(&Request::Listen),
+        Cmd::Seen { event } => service::ask(&Request::Seen { event }),
+        Cmd::Install { chat_id } => show(service::install(chat_id)?),
+        Cmd::Uninstall => show(service::uninstall()?),
+        Cmd::Service => service::run().map(|()| 0),
+    }
+}

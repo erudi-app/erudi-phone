@@ -1,0 +1,53 @@
+//! Where things live, and the owner's settings.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// The conversation with the owner, as numbered in the Messages database.
+    pub chat_id: i64,
+    /// The owner's address and ours in that conversation. Recorded at the first start, then never guessed again.
+    pub owner: Option<String>,
+    pub account: Option<String>,
+    /// First line of a reminder.
+    pub reminder: Option<String>,
+    /// Command run before anything is sent. Nothing leaves when it fails or prints OFF.
+    pub gate: Option<Vec<String>>,
+    /// Whisper model used for voice messages Apple did not transcribe.
+    pub whisper_model: Option<PathBuf>,
+    /// Spoken language, or "auto".
+    pub language: Option<String>,
+    /// Command shared by programs that load a local model: `<command> acquire|release heyboss`.
+    pub model_lock: Option<Vec<String>>,
+}
+
+pub fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
+pub fn state_dir() -> PathBuf {
+    std::env::var_os("HEYBOSS_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state/heyboss"))
+}
+
+pub fn config_path() -> PathBuf {
+    std::env::var_os("HEYBOSS_CONFIG").map(PathBuf::from).unwrap_or_else(|| home().join(".config/heyboss/config.json"))
+}
+
+pub fn socket_path() -> PathBuf {
+    state_dir().join("socket")
+}
+
+pub fn load() -> Result<Config> {
+    let path = config_path();
+    let text = std::fs::read_to_string(&path).with_context(|| format!("not installed: {} is missing", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("invalid {}", path.display()))
+}
+
+pub fn save(config: &Config) -> Result<()> {
+    let path = config_path();
+    std::fs::create_dir_all(path.parent().context("no parent directory")?)?;
+    Ok(std::fs::write(path, serde_json::to_string_pretty(config)?)?)
+}

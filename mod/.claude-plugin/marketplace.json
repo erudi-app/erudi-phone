@@ -1,0 +1,7 @@
+{
+  "name": "heyboss",
+  "owner": { "name": "heyboss" },
+  "plugins": [
+    { "name": "heyboss-inbox", "source": "./heyboss-inbox", "description": "Puts the owner's iMessages into one Claude Code session as soon as they arrive." }
+  ]
+}
