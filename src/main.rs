@@ -1,3 +1,4 @@
+mod call;
 mod config;
 mod core;
 mod imessage;
@@ -48,6 +49,9 @@ enum Cmd {
     },
     /// Remove the background service, keep the history
     Uninstall,
+    /// Feasibility test of calls: look, ring, talk
+    #[command(hide = true)]
+    CallTest { step: String, audio: Option<std::path::PathBuf> },
     #[command(hide = true)]
     Service,
 }
@@ -81,6 +85,7 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
         Cmd::Seen { event } => service::ask(&Request::Seen { event }),
         Cmd::Install { chat_id } => show(service::install(chat_id)?),
         Cmd::Uninstall => show(service::uninstall()?),
+        Cmd::CallTest { step, audio } => call::test(&step, audio.as_deref()).map(|()| 0),
         Cmd::Service => service::run().map(|()| 0),
     }
 }

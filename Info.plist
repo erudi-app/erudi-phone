@@ -4,6 +4,7 @@
 <dict>
   <key>CFBundleIdentifier</key><string>dev.heyboss.cli</string>
   <key>CFBundleName</key><string>heyboss</string>
+  <key>NSMicrophoneUsageDescription</key><string>heyboss listens to your voice during a call it started with you.</string>
   <key>NSAppleEventsUsageDescription</key><string>heyboss sends iMessages to you through Messages.</string>
 </dict>
 </plist>

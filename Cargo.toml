@@ -6,9 +6,13 @@ license = "MIT"
 description = "Lets a coding agent reach its owner over iMessage and get the replies as they arrive."
 
 [dependencies]
+accessibility-sys = "0.2"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+core-foundation = "0.10"
+cpal = "0.18"
 clap = { version = "4", features = ["derive"] }
+hound = "3"
 libc = "0.2"
 plist = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
