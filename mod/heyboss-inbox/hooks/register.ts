@@ -10,6 +10,8 @@ type Entry = { id: number; text: string }
 let pending: Entry[] = []
 let attached = false
 let target = ''
+/** The main conversation's turn, while one is running. */
+let turn: string | null = null
 
 /** A phone call in progress. `answer` numbers the owner's last words: every reply carries it. */
 let call: { answer: number; speaker: ChildToken | null } | null = null
@@ -26,12 +28,12 @@ type Words = { answer: number; said: string; interrupted?: string; opening_not_s
 
 function spoken(words: Words): string {
   const notes = []
-  if (words.interrupted) notes.push(`The owner cut you off while you were saying: "${words.interrupted}".`)
+  if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
   if (words.opening_not_said) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,
-    'Everything you write now is read aloud as you write it. Answer at once, in one or two short spoken sentences, in the language they speak, without markdown, lists, links or code. If you need a tool, first say so in a few words. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
+    'Everything you write now is read aloud as you write it. Answer at once, in the language they speak, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
   ].join('\n')
 }
 
@@ -44,6 +46,8 @@ async function live($: EngineInterface, line: string): Promise<void> {
   } else if (event.call === 'said' && call) {
     // Set before submitting: the next model request is the one that reads these words.
     call.answer = event.words.answer
+    // Like Ctrl+Enter: what the owner says must not wait for a long tool to finish.
+    if (turn !== null) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
     const result = await $.prompt.submit({ text: spoken(event.words), wait: false })
     if (result.drop !== undefined) $.ui.log(`words of the call not delivered: ${result.drop}`)
   } else if (event.call === 'ended' && call) {
@@ -147,7 +151,13 @@ export const register: Register = (on, options) => {
     }
   })
 
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) turn = e.turnId
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
+    if (e.agentId === undefined && e.turnId === turn) turn = null
     flush($)
     void attach($)
     return next(e)
