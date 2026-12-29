@@ -202,12 +202,9 @@ impl Player {
         !self.pieces.lock().unwrap().is_empty()
     }
 
-    /// Silence at once. Returns the sentence that was cut in the middle.
-    pub fn cut(&self) -> Option<String> {
-        let mut pieces = self.pieces.lock().unwrap();
-        let cut = pieces.front().filter(|p| p.begun).map(|p| p.text.clone());
-        pieces.clear();
-        cut
+    /// Silence at once. Returns what was not heard in full: the sentence cut in the middle, then those that were waiting.
+    pub fn cut(&self) -> Vec<String> {
+        self.pieces.lock().unwrap().drain(..).map(|p| p.text).collect()
     }
 
     /// Sentences heard in full since the last time.
@@ -250,7 +247,7 @@ mod tests {
         let mut out = vec![9.0; 300];
         p.fill(&mut out, 2); // 150 frames: all of "one", half of "two"
         assert_eq!((out[0], out[1], p.take_said(), p.busy()), (0.5, 0.5, vec!["one".to_string()], true));
-        assert_eq!(p.cut().as_deref(), Some("two"));
+        assert_eq!(p.cut(), ["two", "three"]);
         assert!(!p.busy() && p.take_said().is_empty() && !p.add(vec![0.1]), "late sound of a cut answer is dropped");
         p.fill(&mut out, 2);
         assert!(out.iter().all(|s| *s == 0.0));

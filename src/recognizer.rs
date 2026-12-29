@@ -27,7 +27,7 @@ impl Recognizer {
             .context("whisper-server is not installed (brew install whisper-cpp)")?;
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
         let server = Command::new(program).arg("-m").arg(model)
-            .args(["-l", config.language.as_deref().unwrap_or("auto"), "-t", "4", "-bs", "1", "-bo", "1", "-nt", "--host", "127.0.0.1", "--port", &port.to_string()])
+            .args(["-l", config.language.as_deref().unwrap_or("auto"), "-t", "4", "-bs", "1", "-bo", "1", "-mc", "0", "-nf", "-nt", "--host", "127.0.0.1", "--port", &port.to_string()])
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
         let mut this = Self { server, port };
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -44,9 +44,7 @@ impl Recognizer {
     /// Text of a piece of 48 kHz speech.
     pub fn recognize(&self, samples: &[f32]) -> Result<String> {
         let pcm = for_recognition(samples);
-        let seconds = pcm.len() / 16_000 + 1;
-        // Whisper always reads 30 seconds unless told otherwise: this makes short answers four times faster.
-        let context = (seconds * 50 + 150).min(1500).to_string();
+        let context = context(pcm.len()).to_string();
         let mut body = Vec::new();
         for (name, value) in [("response_format", "text"), ("audio_ctx", context.as_str())] {
             write!(body, "--b\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")?;
@@ -67,6 +65,12 @@ impl Recognizer {
         }
         Ok(speech(text))
     }
+}
+
+/// How much of its 30-second window Whisper reads, 1500 being all of it. Half is twice as fast and as good;
+/// below that it invents words, above all for short sentences (tried from 200 to 1500).
+fn context(samples: usize) -> usize {
+    (samples / 320 + 250).clamp(768, 1500)
 }
 
 fn wav(pcm: &[i16]) -> Result<Vec<u8>> {
@@ -90,6 +94,11 @@ fn speech(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_is_never_too_small() {
+        assert_eq!([0, 16_000, 160_000, 320_000, 480_000].map(context), [768, 768, 768, 1250, 1500]);
+    }
 
     #[test]
     fn keeps_only_what_was_said() {

@@ -28,7 +28,8 @@ struct Turn {
     asked_at: Option<Instant>,
     fillers: usize,
     sentences: Sentences,
-    cut: Option<String>,
+    /// Sentences the owner did not hear to the end.
+    cut: Vec<String>,
 }
 
 pub struct Conversation {
@@ -39,6 +40,7 @@ pub struct Conversation {
     /// Everything said by both sides, for the summary given at the end.
     log: Mutex<Vec<Value>>,
     opening: Mutex<Option<String>>,
+    clock: Mutex<Option<Instant>>,
     tell: Box<dyn Fn(Value) + Send + Sync>,
 }
 
@@ -46,8 +48,8 @@ impl Conversation {
     /// `tell` passes the owner's words to the agent.
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<(u64, String)>();
-        let turn = Turn { asked: 0, asked_at: None, fillers: 0, sentences: Sentences::default(), cut: None };
-        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening)), tell });
+        let turn = Turn { asked: 0, asked_at: None, fillers: 0, sentences: Sentences::default(), cut: Vec::new() };
+        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening)), clock: Mutex::default(), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
             for (answer, text) in rx {
@@ -66,11 +68,24 @@ impl Conversation {
             }
             self.player.announce(text); // under the lock: an interruption cannot slip in between
         }
-        if let Err(e) = self.tools.say(text, &mut |sound| self.player.add(sound)) {
+        let mut first = true;
+        if let Err(e) = self.tools.say(text, &mut |sound| {
+            if std::mem::take(&mut first) {
+                self.timing("sound ready");
+            }
+            self.player.add(sound)
+        }) {
             eprintln!("voice: {e:#}");
         }
         if self.turn.lock().unwrap().asked == answer {
             self.player.complete();
+        }
+    }
+
+    /// Milliseconds since the owner stopped talking, in the log of the service.
+    fn timing(&self, what: &str) {
+        if let Some(since) = *self.clock.lock().unwrap() {
+            eprintln!("{what}: {} ms", since.elapsed().as_millis());
         }
     }
 
@@ -86,7 +101,9 @@ impl Conversation {
             _ => return,
         };
         if !pieces.is_empty() {
-            turn.asked_at = None;
+            if turn.asked_at.take().is_some() {
+                self.timing("first sentence written");
+            }
         }
         for piece in pieces {
             self.queue(answer, piece);
@@ -127,10 +144,7 @@ impl Conversation {
     fn interrupted(&self) {
         let mut turn = self.turn.lock().unwrap();
         self.keep_said();
-        if let Some(cut) = self.player.cut() {
-            self.log.lock().unwrap().push(json!({"agent": cut, "interrupted": true}));
-            turn.cut = Some(cut);
-        }
+        turn.cut = self.player.cut();
         turn.asked += 1; // whatever was still coming answers something older
         turn.asked_at = None;
         turn.sentences = Sentences::default();
@@ -140,8 +154,17 @@ impl Conversation {
         let mut turn = self.turn.lock().unwrap();
         let text = text.trim();
         let mut words = json!({"answer": turn.asked, "said": text});
-        if let Some(cut) = turn.cut.take() {
-            words["interrupted"] = cut.into();
+        let cut = std::mem::take(&mut turn.cut);
+        if text.is_empty() && !cut.is_empty() {
+            // Only a noise: go on where it stopped.
+            for piece in cut {
+                self.queue(turn.asked, piece);
+            }
+            return;
+        }
+        if let Some(cut) = cut.first() {
+            self.log.lock().unwrap().push(json!({"agent": cut, "interrupted": true}));
+            words["interrupted"] = cut.clone().into();
         }
         if !text.is_empty() {
             self.log.lock().unwrap().push(json!({"owner": text}));
@@ -163,6 +186,7 @@ impl Conversation {
         }
         turn.asked_at = Some(Instant::now());
         turn.fillers = 0;
+        *self.clock.lock().unwrap() = Some(Instant::now());
         (self.tell)(words);
     }
 
@@ -313,6 +337,25 @@ mod tests {
         assert!(told["answer"].as_u64().unwrap() > first);
         std::thread::sleep(Duration::from_millis(100));
         assert!(!c.talk.player.busy(), "the end of the old answer is never said");
+    }
+
+    #[test]
+    fn a_noise_does_not_lose_the_rest_of_the_answer() {
+        let c = call("Hi.");
+        c.owner("Allô ?");
+        until(|| c.talk.player.busy());
+        c.hear(500);
+        c.owner("Raconte.");
+        c.agent(c.told(1)["answer"].as_u64().unwrap(), "Un deux trois quatre. Cinq six. ");
+        until(|| c.talk.player.busy());
+        std::thread::sleep(Duration::from_millis(100));
+        c.hear(200);
+        c.owner("");
+        until(|| c.talk.player.busy());
+        std::thread::sleep(Duration::from_millis(100));
+        c.hear(2000);
+        assert_eq!(c.talk.transcript()[3..], [json!({"agent": "Un deux trois quatre."}), json!({"agent": "Cinq six."})]);
+        assert_eq!(c.told.lock().unwrap().len(), 1);
     }
 
     #[test]
