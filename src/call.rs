@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 const TO_CALL: &str = "BlackHole 2ch"; // what FaceTime uses as its microphone
 const FROM_CALL: &str = "BlackHole 16ch"; // what FaceTime uses as its speaker
+/// Speech seen in the first test: 0.0017 and more; line noise: 0.0001 at most.
+const SPEECH: f32 = 0.0006;
 const APPS: [&str; 5] = ["NotificationCenter", "FaceTime", "Phone", "UIKitSystem", "CoreServicesUIAgent"];
 
 struct Element(AXUIElementRef);
@@ -156,10 +158,168 @@ fn loudness(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt()
 }
 
+/// What the call banner says, whatever kind of spaces and invisible marks macOS puts in it.
+fn plain(text: &str) -> String {
+    text.chars().filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| if c.is_whitespace() { ' ' } else { c }).collect()
+}
+
+/// The banner shows a running clock ("0:07", "00:07", "1:02:03") as soon as the other side has answered.
+fn has_clock(text: &str) -> bool {
+    text.split(' ').any(|word| {
+        let parts: Vec<&str> = word.split(':').collect();
+        parts.len() >= 2 && parts.iter().all(|p| (1..=2).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit())) && parts[1..].iter().all(|p| p.len() == 2)
+    })
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum State {
+    Idle,
+    Asking,
+    Ringing,
+    Connected,
+}
+
+fn state_of(texts: &[String]) -> State {
+    let has = |what: &str| texts.iter().any(|t| t.contains(what));
+    if has("Cliquez pour appeler") || has("Click to Call") {
+        State::Asking
+    } else if !has("Raccrocher") && !has("End") && !has("FaceTime audio") && !has("FaceTime Audio") {
+        State::Idle
+    } else if texts.iter().any(|t| has_clock(t)) {
+        State::Connected
+    } else {
+        State::Ringing
+    }
+}
+
+/// Texts of the call banner and of the Phone window; the rest of the notification centre is ignored.
+fn call_texts() -> Vec<String> {
+    let mut texts = Vec::new();
+    let mut banner = None;
+    walk(&mut |app, depth, e| {
+        let text = plain(&e.describe());
+        if app == "NotificationCenter" {
+            if banner.is_some_and(|b| depth <= b) {
+                banner = None;
+            }
+            if text.contains("FACETIME_NOTIFICATION") {
+                banner = Some(depth);
+            }
+            if banner.is_none() {
+                return true;
+            }
+        }
+        texts.push(text);
+        true
+    });
+    texts
+}
+
+fn press(label: &str) -> bool {
+    let mut pressed = false;
+    walk(&mut |_, _, e| {
+        if !pressed && e.text("AXRole") == "AXButton" && [e.text("AXTitle"), e.text("AXDescription")].iter().any(|t| plain(t).trim() == label) {
+            pressed = e.press();
+        }
+        !pressed
+    });
+    pressed
+}
+
+fn wait_for(wanted: &[State], limit: u64) -> Option<State> {
+    let deadline = Instant::now() + Duration::from_secs(limit);
+    while Instant::now() < deadline {
+        let state = state_of(&call_texts());
+        if wanted.contains(&state) {
+            return Some(state);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    None
+}
+
+/// Waits until the other side has said something and stopped. False when nothing was said in time.
+fn wait_for_hello(heard: &Mutex<Vec<f32>>, rate: u32, limit: u64) -> bool {
+    let window = rate as usize / 10;
+    let (mut from, mut loud, mut quiet) = (heard.lock().unwrap().len(), 0, 0);
+    let deadline = Instant::now() + Duration::from_secs(limit);
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        let samples = heard.lock().unwrap();
+        while samples.len() >= from + window {
+            if loudness(&samples[from..from + window]) > SPEECH {
+                loud += 1;
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+            from += window;
+            if loud >= 2 && quiet >= 5 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The whole conversation of the test: ring, wait for "hello", say the message, listen, hang up.
+fn call(message: &Path) -> Result<()> {
+    let start = Instant::now();
+    let log = |what: &str| println!("{:>6.1} s  {what}", start.elapsed().as_secs_f32());
+    if state_of(&call_texts()) != State::Idle {
+        bail!("another call is in progress");
+    }
+    let owner = config::load()?.owner.context("the owner is unknown")?;
+    process::run(Command::new("/usr/bin/open").args(["-g", &format!("facetime-audio://{owner}")]), Duration::from_secs(10))?;
+    if wait_for(&[State::Asking], 20).is_none() {
+        println!("{:#?}", call_texts());
+        bail!("macOS did not offer the call");
+    }
+    if !press("Appeler") && !press("Call") {
+        bail!("the call button could not be pressed");
+    }
+    log("ringing");
+    let (stream, heard, rate) = record()?;
+    if wait_for(&[State::Connected], 60).is_none() {
+        println!("{:#?}", call_texts());
+        press("Raccrocher");
+        bail!("no answer");
+    }
+    log("answered");
+    let hello = wait_for_hello(&heard, rate, 12);
+    log(if hello { "heard hello" } else { "nothing said, speaking anyway" });
+    play(message)?;
+    log("message said");
+    for _ in 0..40 {
+        if state_of(&call_texts()) == State::Idle {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    log("end");
+    press("Raccrocher");
+    drop(stream);
+    let heard = heard.lock().unwrap();
+    println!("{}", heard.chunks(rate as usize / 2).map(|c| format!("{:.4}", loudness(c))).collect::<Vec<_>>().join(" "));
+    save(&heard, rate)
+}
+
+fn save(samples: &[f32], rate: u32) -> Result<()> {
+    let path = config::state_dir().join("call-test.wav");
+    let mut wav = hound::WavWriter::create(&path, hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int })?;
+    for s in samples {
+        wav.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16)?;
+    }
+    Ok(wav.finalize()?)
+}
+
 pub fn test(step: &str, audio: Option<&Path>) -> Result<()> {
     println!("allowed to click: {}", trusted());
     match step {
         "look" => look(),
+        "state" => println!("{:?} {:?}", state_of(&call_texts()), call_texts()),
+        "call" => call(audio.context("which file?")?)?,
         "ring" => {
             let owner = config::load()?.owner.context("the owner is unknown")?;
             process::run(Command::new("/usr/bin/open").arg(format!("facetime-audio://{owner}")), Duration::from_secs(10))?;
@@ -198,15 +358,53 @@ pub fn test(step: &str, audio: Option<&Path>) -> Result<()> {
             for (i, second) in heard.chunks(rate as usize).enumerate() {
                 println!("{i:>3} s  {:.4}", loudness(second));
             }
-            let path = config::state_dir().join("call-test.wav");
-            let mut wav = hound::WavWriter::create(&path, hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int })?;
-            for s in heard.iter() {
-                wav.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16)?;
-            }
-            wav.finalize()?;
-            println!("{:.1} s recorded in {}", start.elapsed().as_secs_f32(), path.display());
+            save(&heard, rate)?;
+            println!("{:.1} s recorded", start.elapsed().as_secs_f32());
         }
         _ => bail!("look, ring, press, sound or talk"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(texts: &[&str]) -> State {
+        state_of(&texts.iter().map(|t| plain(t)).collect::<Vec<_>>())
+    }
+
+    /// Texts seen on macOS 26.5 in French.
+    #[test]
+    fn follows_the_banner() {
+        assert_eq!(state(&[]), State::Idle);
+        assert_eq!(state(&["AXButton | Appeler", "AXGenericElement | Owner, Cliquez pour appeler", "AvatarView | FaceTime audio"]), State::Asking);
+        assert_eq!(state(&["\u{202a}Owner\u{202c}, FaceTime\u{a0}audio…", "AXButton | Raccrocher"]), State::Ringing);
+        assert_eq!(state(&["\u{202a}Owner\u{202c}, FaceTime\u{a0}audio\u{a0}- , 0:00", "AXButton | Raccrocher"]), State::Connected);
+        assert_eq!(state(&["_NS:15 | FaceTime audio\u{202f}1:02:03"]), State::Connected);
+    }
+
+    #[test]
+    fn a_clock_is_not_any_colon() {
+        for no in ["_NS:15 | FaceTime audio", "12:", ":30", "a:10", "1:2", "123:45"] {
+            assert!(!has_clock(no), "{no}");
+        }
+        assert!(has_clock("x 00:22"));
+    }
+
+    #[test]
+    fn hello_is_speech_followed_by_silence() {
+        let rate = 48_000;
+        let tone = |seconds: f32, level: f32| (0..(rate as f32 * seconds) as usize).map(move |i| (i as f32 * 0.05).sin() * level).collect::<Vec<_>>();
+        let run = |parts: Vec<Vec<f32>>| {
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let h = heard.clone();
+            std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(100)); h.lock().unwrap().extend(parts.concat()) });
+            wait_for_hello(&heard, rate, 1)
+        };
+        assert!(run(vec![tone(1.0, 0.0), tone(0.4, 0.004), tone(0.7, 0.0)]));
+        assert!(!run(vec![tone(2.0, 0.0001)]), "line noise");
+        assert!(!run(vec![tone(0.5, 0.0), tone(0.1, 0.004), tone(1.0, 0.0)]), "a click");
+        assert!(!run(vec![tone(2.0, 0.004)]), "still talking");
+    }
 }
