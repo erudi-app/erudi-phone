@@ -88,7 +88,7 @@ fn speech(text: &str) -> String {
     let text = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(['[', '(', '*', '♪'])).collect::<Vec<_>>().join(" ");
     let lower = text.to_lowercase();
     let invented = ["sous-titr", "amara.org", "merci d'avoir regardé", "thanks for watching", "radio-canada"].iter().any(|i| lower.contains(i));
-    if invented && text.chars().count() < 80 { String::new() } else { text }
+    if !text.contains(char::is_alphanumeric) || (invented && text.chars().count() < 80) { String::new() } else { text }
 }
 
 #[cfg(test)]
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn keeps_only_what_was_said() {
         assert_eq!(speech(" Oui vas-y.\n Livre demain.\n"), "Oui vas-y. Livre demain.");
-        for nothing in ["", "[Musique]", "(rires)", " Sous-titrage ST' 501", "Merci d'avoir regardé cette vidéo !"] {
+        for nothing in ["", "...", "[Musique]", "(rires)", " Sous-titrage ST' 501", "Merci d'avoir regardé cette vidéo !"] {
             assert_eq!(speech(nothing), "", "{nothing}");
         }
     }
