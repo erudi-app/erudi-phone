@@ -62,6 +62,9 @@ impl Host for Mac {
     }
 }
 
+/// Price of a million characters read by Mistral.
+const MISTRAL_USD: f64 = 13.0;
+
 struct LocalTools {
     recognizer: Recognizer,
     voice: Voice,
@@ -88,6 +91,7 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
     let owner = config.owner.clone().context("the owner is unknown")?;
     // Ready before it rings, so that the first answer is not kept waiting.
     let tools = Arc::new(LocalTools { recognizer: Recognizer::start(&config)?, voice: Voice::new(&config)? });
+    let paid = config.mistral_voice.is_some();
     let player = Arc::new(Player::default());
     let line = call::Line::open(player.clone())?;
     call::ring(&owner)?;
@@ -109,8 +113,9 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
         talk.listen(heard, || over.load(Ordering::SeqCst));
         core.set_call(None);
         core.say_live(json!({"call": "ended"}));
+        let cost = if paid { (talk.characters() as f64 * MISTRAL_USD / 1e6 * 1e4).round() / 1e4 } else { 0.0 };
         let at = core::iso(Mac { gate: None }.now());
-        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "ended_at": at, "transcript": talk.transcript()})) {
+        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "ended_at": at, "voice_cost_usd": cost, "transcript": talk.transcript()})) {
             eprintln!("end of call: {e:#}");
         }
     });
@@ -261,8 +266,12 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
         }
         Ok(Request::Call { opening }) => done(place_call(core, opening), json!({"state": "answered"})),
         Ok(Request::Hangup) => {
-            call::hang_up();
-            json!({"state": "hung up"})
+            if core.call().is_none_or(|talk| talk.goodbye(Duration::from_millis(1500))) {
+                call::hang_up();
+                json!({"state": "hung up"})
+            } else {
+                json!({"state": "still on the line", "detail": "the owner started talking again: listen to them first"})
+            }
         }
         Ok(Request::Seen { event }) => done(core.seen(event), json!({"seen": event})),
         Ok(Request::Close { topic }) => done(core.set_topic(topic, "closed"), json!({"topic": topic, "state": "closed"})),

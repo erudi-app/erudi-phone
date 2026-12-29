@@ -7,7 +7,7 @@ const FRAME: usize = RATE / 50; // 20 ms
 /// This much speech is needed to count: shorter is a click or a breath.
 const START: usize = 6;
 /// A pause long enough to start transcribing, in case it is the end.
-const PAUSE: usize = 15;
+const PAUSE: usize = 10;
 /// Silence that ends a turn.
 const END: usize = 35;
 /// Kept from before the first loud frame, so that the first syllable is not cut.

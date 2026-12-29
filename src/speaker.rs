@@ -42,7 +42,7 @@ impl Sentences {
         let mut all = self.text.char_indices().peekable();
         while let Some((at, c)) = all.next() {
             let Some((next, after)) = all.peek().copied() else { return (c == '\n').then_some(at + 1) };
-            let enough = self.text[..at].chars().count() >= if self.first_said { 80 } else { 30 };
+            let enough = self.text[..at].chars().count() >= if self.first_said { 80 } else { 10 };
             if c == '\n' || (after.is_whitespace() && (matches!(c, '.' | '!' | '?' | '…' | ':') || (enough && matches!(c, ',' | ';')))) {
                 return Some(next);
             }
@@ -148,11 +148,16 @@ struct Piece {
     complete: bool,
 }
 
+/// A quarter of a second.
+const FADE: usize = crate::ear::RATE / 4;
+
 /// The queue between the voice and the call. It remembers what has really been heard.
 #[derive(Default)]
 pub struct Player {
     pieces: Mutex<VecDeque<Piece>>,
     said: Mutex<Vec<String>>,
+    /// The end of a sentence cut short, getting quieter.
+    fading: Mutex<VecDeque<f32>>,
 }
 
 impl Player {
@@ -181,6 +186,7 @@ impl Player {
     /// Called by the audio device.
     pub fn fill(&self, out: &mut [f32], channels: usize) {
         let mut pieces = self.pieces.lock().unwrap();
+        let mut fading = self.fading.lock().unwrap();
         for frame in out.chunks_mut(channels) {
             while pieces.front().is_some_and(|p| p.samples.is_empty() && p.complete) {
                 let done = pieces.pop_front().unwrap();
@@ -193,18 +199,22 @@ impl Player {
                 p.begun |= s.is_some();
                 s
             });
-            frame.fill(sample.unwrap_or(0.0));
+            frame.fill(fading.pop_front().or(sample).unwrap_or(0.0));
         }
     }
 
-    #[cfg(test)]
     pub fn busy(&self) -> bool {
         !self.pieces.lock().unwrap().is_empty()
     }
 
-    /// Silence at once. Returns what was not heard in full: the sentence cut in the middle, then those that were waiting.
+    /// Fades out quickly. Returns what was not heard in full: the sentence cut in the middle, then those that were waiting.
     pub fn cut(&self) -> Vec<String> {
-        self.pieces.lock().unwrap().drain(..).map(|p| p.text).collect()
+        let mut pieces = self.pieces.lock().unwrap();
+        if let Some(piece) = pieces.front().filter(|p| p.begun) {
+            let length = piece.samples.len().min(FADE);
+            *self.fading.lock().unwrap() = piece.samples.iter().take(length).enumerate().map(|(i, s)| s * (1.0 - i as f32 / length as f32)).collect();
+        }
+        pieces.drain(..).map(|p| p.text).collect()
     }
 
     /// Sentences heard in full since the last time.
@@ -228,6 +238,7 @@ mod tests {
     fn speaks_as_soon_as_a_sentence_is_complete() {
         assert_eq!(cut(&["Sal", "ut ! La version 3", ".5 est prête", ". Je liv", "re ?"]), ["Salut !", "La version 3.5 est prête.", "Je livre ?"]);
         assert_eq!(cut(&["Alors, j'ai regardé le journal des erreurs, et tout est bon."]), ["Alors, j'ai regardé le journal des erreurs,", "et tout est bon."]);
+        assert_eq!(cut(&["Oui bien sûr, je m'en occupe."]), ["Oui bien sûr,", "je m'en occupe."], "the answer starts as early as possible");
         assert!(cut(&["", " \n"]).is_empty());
     }
 
@@ -249,8 +260,9 @@ mod tests {
         assert_eq!((out[0], out[1], p.take_said(), p.busy()), (0.5, 0.5, vec!["one".to_string()], true));
         assert_eq!(p.cut(), ["two", "three"]);
         assert!(!p.busy() && p.take_said().is_empty() && !p.add(vec![0.1]), "late sound of a cut answer is dropped");
-        p.fill(&mut out, 2);
-        assert!(out.iter().all(|s| *s == 0.0));
+        p.fill(&mut out, 2); // the 50 frames left of "two" fade out instead of stopping dead
+        assert!(out[0] > 0.4 && out[50] < out[0] && out[98] < 0.05, "{:?}", &out[..100]);
+        assert!(out[100..].iter().all(|s| *s == 0.0));
     }
 
     #[test]
