@@ -14,6 +14,8 @@ const SILENCE: usize = 45;
 const END: usize = 110;
 /// This much voice is someone who wants to speak, not an "ok" or a "hmm".
 const INSISTS: usize = 25;
+/// Nobody talks for 30 s without the shortest pause: this is a noise. What there is is transcribed, and listening starts again.
+const ENDLESS: usize = 1500;
 /// Kept from before the first loud frame, so that the first syllable is not cut.
 const LEAD: usize = 15;
 
@@ -40,6 +42,8 @@ pub struct Ear {
     loud: usize,
     quiet: usize,
     voiced: usize,
+    /// Frames since the last pause.
+    breathless: usize,
     talking: bool,
     /// How much of the turn has been given as `Speech`.
     given: usize,
@@ -61,6 +65,10 @@ impl Ear {
                 out.extend(self.speech());
             }
             out.extend(event);
+            if self.breathless >= ENDLESS {
+                self.finish();
+                out.push(Heard::End);
+            }
         }
         out.extend(self.speech());
         out
@@ -89,6 +97,10 @@ impl Ear {
             }
             return None;
         }
+        self.breathless += 1;
+        if loud && self.breathless >= ENDLESS {
+            return Some(Heard::Pause(self.turn.clone()));
+        }
         if loud {
             self.quiet = 0;
             self.voiced += 1;
@@ -96,7 +108,10 @@ impl Ear {
         }
         self.quiet += 1;
         match self.quiet {
-            PAUSE => Some(Heard::Pause(self.turn.clone())),
+            PAUSE => {
+                self.breathless = 0;
+                Some(Heard::Pause(self.turn.clone()))
+            }
             SILENCE => Some(Heard::Silence),
             END => {
                 self.finish();
@@ -106,11 +121,21 @@ impl Ear {
         }
     }
 
+    /// How long there has been a voice in this turn.
+    pub fn voiced(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(20 * self.voiced as u64)
+    }
+
+    /// The turn that was going on, when the call ends in the middle of it.
+    pub fn unfinished(&mut self) -> Option<Vec<f32>> {
+        self.talking.then(|| std::mem::take(&mut self.turn))
+    }
+
     /// Ready for the next turn.
     pub fn finish(&mut self) {
         self.turn.clear();
         self.given = 0;
-        (self.talking, self.loud, self.quiet) = (false, 0, 0);
+        (self.talking, self.loud, self.quiet, self.breathless) = (false, 0, 0, 0);
     }
 }
 
@@ -166,6 +191,13 @@ mod tests {
         assert!((1.9..2.4).contains(&seconds), "both halves and a little silence: {seconds}");
         ear.finish();
         assert_eq!(names(&ear.hear(&[sound(300, 0.004), sound(2300, 0.0)].concat())), ["start", "pause", "silence", "end"], "ready for the next one, a short one");
+    }
+
+    #[test]
+    fn a_noise_without_end_does_not_make_it_deaf() {
+        let mut ear = Ear::default();
+        let heard = ear.hear(&sound(31_000, 0.0013));
+        assert_eq!(names(&heard), ["start", "insists", "pause", "end", "start", "insists"]);
     }
 
     #[test]

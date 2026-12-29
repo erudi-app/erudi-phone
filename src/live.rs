@@ -1,9 +1,9 @@
 //! Speech recognised by Mistral while it is being spoken. The sound of the owner's turns leaves this Mac.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine;
 use serde_json::{Value, json};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket, client::IntoClientRequest, stream::MaybeTlsStream};
@@ -13,6 +13,8 @@ type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 /// How long the model waits for the following sounds before it writes a word.
 /// `hurry` makes the end of a sentence just as quick with a long one, and the text is better.
 const DELAY_MS: u32 = 960;
+/// A server that does not answer must not hold a call back.
+const LIMIT: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 struct Written {
@@ -36,14 +38,12 @@ impl Live {
     fn connect_with(key: &str, model: &str, language: Option<&str>, vocabulary: &[String], delay: u32) -> Result<Self> {
         let mut request = format!("wss://api.mistral.ai/v1/audio/transcriptions/realtime?model={model}").into_client_request()?;
         request.headers_mut().insert("Authorization", format!("Bearer {key}").parse().context("invalid key")?);
-        let (mut socket, _) = tungstenite::connect(request).context("no connection to Mistral")?;
-        let tcp = match socket.get_ref() {
-            MaybeTlsStream::Rustls(tls) => &tls.sock,
-            MaybeTlsStream::Plain(tcp) => tcp,
-            _ => bail!("unexpected kind of connection"),
-        };
+        let address = "api.mistral.ai:443".to_socket_addrs()?.next().context("no address for Mistral")?;
+        let tcp = TcpStream::connect_timeout(&address, LIMIT)?;
         tcp.set_nodelay(true)?;
-        tcp.set_read_timeout(Some(Duration::from_secs(10)))?;
+        tcp.set_read_timeout(Some(LIMIT))?;
+        tcp.set_write_timeout(Some(LIMIT))?;
+        let (mut socket, _) = tungstenite::client_tls(request, tcp).map_err(|e| anyhow!("no connection to Mistral: {e}"))?;
         let mut session = json!({"audio_format": {"encoding": "pcm_s16le", "sample_rate": 16_000}, "target_streaming_delay_ms": delay});
         if let Some(language) = language.filter(|l| *l != "auto") {
             session["language"] = language.into();

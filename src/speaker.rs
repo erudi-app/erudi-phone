@@ -80,9 +80,13 @@ pub enum Voice {
 }
 
 impl Voice {
+    pub fn mac(config: &Config) -> Self {
+        Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) }
+    }
+
     pub fn new(config: &Config) -> Result<Self> {
         let Some(voice) = &config.mistral_voice else {
-            return Ok(Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) });
+            return Ok(Self::mac(config));
         };
         let model = config.mistral_model.clone().unwrap_or_else(|| "voxtral-mini-tts-3-1".into());
         Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model, expressiveness: config.mistral_expressiveness, pitch: config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.5), speed: config.voice_speed.unwrap_or(1.0).clamp(0.5, 2.0) })
@@ -104,7 +108,7 @@ impl Voice {
                 if let Some(value) = expressiveness {
                     body["expressiveness"] = (*value).into();
                 }
-                let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).build().into();
+                let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(3))).timeout_recv_response(Some(Duration::from_secs(4))).timeout_global(Some(Duration::from_secs(40))).http_status_as_error(false).build().into();
                 let mut answer = agent.post("https://api.mistral.ai/v1/audio/speech").header("Authorization", format!("Bearer {key}"))
                     .header("Content-Type", "application/json").send(body.to_string())?;
                 if answer.status() != 200 {

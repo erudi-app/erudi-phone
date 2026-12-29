@@ -18,9 +18,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -75,16 +75,7 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
 /// Picks up when the owner calls. They chose to call, so this works even when sending is switched off.
 fn answer_calls(core: &Arc<Core>) {
     loop {
-        let owner = config::load().ok().and_then(|c| c.answer_calls_from);
-        if !call::wait_for_owner(owner.as_deref()) {
-            continue;
-        }
-        let Some(owner) = owner else { continue };
-        if !core.has_listener() {
-            eprintln!("the owner is calling, but no agent is listening");
-            std::thread::sleep(Duration::from_secs(5));
-            continue;
-        }
+        let owner = call::wait_for_owner(|| config::load().ok().and_then(|c| c.answer_calls_from));
         if let Err(e) = config::load().and_then(|config| converse(core, &config, String::new(), "owner", || call::pick_up(&owner))) {
             eprintln!("answering: {e:#}");
             std::thread::sleep(Duration::from_secs(3));
@@ -92,19 +83,32 @@ fn answer_calls(core: &Arc<Core>) {
     }
 }
 
+/// Frees the line, whatever happens.
+struct InCall(Arc<Core>);
+
+impl Drop for InCall {
+    fn drop(&mut self) {
+        self.0.set_call(None);
+    }
+}
+
+/// How long the agent's side may be away during a call.
+const AWAY: Duration = Duration::from_secs(25);
+
 /// Everything is ready before `connect`, so that the first words are not kept waiting.
 fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connect: impl FnOnce() -> Result<()>) -> Result<()> {
+    if !core.has_listener() {
+        bail!("no agent is listening: nobody would answer");
+    }
     if !core.begin_call() {
         bail!("a call is already in progress");
     }
-    let begin = || {
-        let tools = Arc::new(CallTools::new(config)?);
-        let player = Arc::new(Player::default());
-        let line = call::Line::open(player.clone())?;
-        connect()?;
-        Ok((tools, player, line))
-    };
-    let (tools, player, line) = begin().inspect_err(|_: &anyhow::Error| core.set_call(None))?;
+    let in_call = InCall(core.clone());
+    let tools = Arc::new(CallTools::new(config)?);
+    let player = Arc::new(Player::default());
+    let line = call::Line::open(player.clone())?;
+    connect()?;
+    while line.heard.try_recv().is_ok() {} // ringing is not speech
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
@@ -113,16 +117,27 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
     std::thread::spawn(move || {
         let call::Line { heard, .. } = &line;
         let over = Arc::new(AtomicBool::new(false));
-        let o = over.clone();
+        let (o, t, c) = (over.clone(), talk.clone(), core.clone());
         std::thread::spawn(move || {
-            while call::state() == call::State::Connected {
-                std::thread::sleep(Duration::from_millis(500));
+            let mut present = Instant::now();
+            call::wait_for_end(|| {
+                if c.has_listener() {
+                    present = Instant::now();
+                }
+                present.elapsed() > AWAY
+            });
+            if present.elapsed() > AWAY {
+                t.announce("J'ai perdu la connexion avec mon cerveau. Je raccroche, écris-moi un message.");
+                t.goodbye(Duration::from_secs(1));
             }
             o.store(true, Ordering::SeqCst);
         });
         talk.listen(heard, || over.load(Ordering::SeqCst));
-        core.set_call(None);
+        if !call::hang_up() {
+            eprintln!("the call could not be hung up");
+        }
         core.say_live(json!({"call": "ended"}));
+        drop(in_call);
         let at = core::iso(Mac { gate: None }.now());
         if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "called_by": by, "ended_at": at, "cost_usd": tools.cost(), "transcript": talk.transcript()})) {
             eprintln!("end of call: {e:#}");
@@ -138,7 +153,8 @@ fn relay(core: &Core, lines: impl BufRead) {
         let answer = value["answer"].as_u64().unwrap_or_default();
         talk.from_agent(match value["text"].as_str() {
             Some(text) => FromAgent::Text { answer, text: text.into() },
-            None => FromAgent::Done { answer },
+            None if value["done"] == true => FromAgent::Done { answer },
+            None => FromAgent::Step { answer },
         });
     }
 }
@@ -242,9 +258,10 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
     if line.is_empty() {
         return Ok(());
     }
-    let mut out = stream.try_clone()?;
-    out.set_write_timeout(Some(Duration::from_secs(30)))?; // a stalled client must not keep its place
-    let mut say = |value: &Value| writeln!(out, "{value}").is_ok();
+    let out = Arc::new(Mutex::new(stream.try_clone()?));
+    out.lock().unwrap().set_write_timeout(Some(Duration::from_secs(30)))?; // a stalled client must not keep its place
+    let writer = |out: Arc<Mutex<UnixStream>>| move |value: &Value| out.lock().unwrap().write_all(format!("{value}\n").as_bytes()).is_ok();
+    let mut say = writer(out.clone());
     let done = |r: Result<()>, value: Value| match r {
         Ok(()) => value,
         Err(e) => json!({"error": format!("{e:#}"), "code": 1}),
@@ -259,7 +276,18 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
                 g.store(true, Ordering::SeqCst);
                 c.wake();
             });
-            match core.listen(&mut say, || gone.load(Ordering::SeqCst)) {
+            // Not for a second listener, which is about to be turned away.
+            let live = (!core.has_listener()).then(|| {
+                let (c, g, emit) = (core.clone(), gone.clone(), writer(out.clone()));
+                std::thread::spawn(move || c.listen_live(emit, || g.load(Ordering::SeqCst)))
+            });
+            let ended = core.listen(&mut say, || gone.load(Ordering::SeqCst));
+            gone.store(true, Ordering::SeqCst);
+            core.wake();
+            if let Some(live) = live {
+                let _ = live.join();
+            }
+            match ended {
                 Ok(()) => {
                     let _ = stream.shutdown(Shutdown::Both);
                     return Ok(());
@@ -278,8 +306,7 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
         Ok(Request::Call { opening }) => done(place_call(core, opening), json!({"state": "answered"})),
         Ok(Request::Hangup) => {
             if core.call().is_none_or(|talk| talk.goodbye(Duration::from_millis(1500))) {
-                call::hang_up();
-                json!({"state": "hung up"})
+                if call::hang_up() { json!({"state": "hung up"}) } else { json!({"error": "the call is still there", "code": 1}) }
             } else {
                 json!({"state": "still on the line", "detail": "the owner started talking again: listen to them first"})
             }

@@ -12,6 +12,8 @@ let attached = false
 let target = ''
 /** The main conversation's turn, while one is running. */
 let turn: string | null = null
+/** Which words that turn has been answering. */
+let answering: { turnId: string; answer: number } | null = null
 
 /** A phone call in progress. `answer` numbers the owner's last words: every reply carries it. */
 let call: { answer: number; speaker: ChildToken | null; turns: number; byOwner: boolean } | null = null
@@ -24,7 +26,7 @@ function prompt(line: string): Entry {
   return { id: event.event, text: `${from} (follow the heyboss skill): ${line}` }
 }
 
-type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; opening_not_said?: string }
+type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; unreadable?: boolean; opening_not_said?: string }
 
 /** The rules come with the first words, then now and then: a long call must not bury them. */
 const RULES_EVERY = 8
@@ -34,6 +36,7 @@ function spoken(words: Words, turn: number, byOwner: boolean): string {
   if (turn === 0 && byOwner) notes.push('They are the one calling: greet them in a few words and listen to what they want.')
   if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
   if (words.continued) notes.push('You answered before they had finished, and they did not hear you. These are their whole words, put back together: they replace the beginning you already have.')
+  if (words.unreadable) notes.push('They spoke, but it could not be transcribed: ask them to say it again.')
   if (words.opening_not_said) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
   return [
     `Live phone call. The owner says: "${words.said}"`,
@@ -45,24 +48,42 @@ function spoken(words: Words, turn: number, byOwner: boolean): string {
 async function live($: EngineInterface, line: string): Promise<void> {
   const event = JSON.parse(line)
   if (event.call === 'started') {
+    if (call) return
     const home = await $.env.get('HOME')
     call = { answer: 0, speaker: null, turns: 0, byOwner: event.by === 'owner' }
     call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/heyboss`, 'speak'] })).token
   } else if (event.call === 'said' && call) {
     // Set before submitting: the next model request is the one that reads these words.
     call.answer = event.words.answer
+    const text = spoken(event.words, call.turns++, call.byOwner)
     // Like Ctrl+Enter: what the owner says must not wait for a long tool to finish.
     if (turn !== null) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
-    const result = await $.prompt.submit({ text: spoken(event.words, call.turns++, call.byOwner), wait: false })
-    if (result.drop !== undefined) $.ui.log(`words of the call not delivered: ${result.drop}`)
-  } else if (event.call === 'ended' && call) {
-    const { speaker } = call
-    call = null
-    if (speaker !== null) await $.process.close({ token: speaker })
+    void pass($, text, event.words.answer, 3) // not awaited: the next words must be able to interrupt this turn
+  } else if (event.call === 'ended') {
+    await hangUp($)
   }
 }
 
-function speak($: EngineInterface, line: { answer: number; text?: string }): void {
+async function hangUp($: EngineInterface): Promise<void> {
+  const speaker = call?.speaker ?? null
+  call = null
+  if (speaker !== null) await $.process.close({ token: speaker }).catch(() => {})
+}
+
+/** Words can be refused just after an interruption: tried again, unless newer ones have replaced them. */
+async function pass($: EngineInterface, text: string, answer: number, tries: number): Promise<void> {
+  let why: unknown
+  try {
+    why = (await $.prompt.submit({ text, wait: false })).drop
+  } catch (error) {
+    why = error
+  }
+  if (why === undefined || call?.answer !== answer) return
+  if (tries > 0) $.clock.after(400, () => pass($, text, answer, tries - 1))
+  else $.ui.log(`words of the call not delivered: ${why}`)
+}
+
+function speak($: EngineInterface, line: { answer: number; text?: string; done?: boolean }): void {
   const speaker = call?.speaker
   if (speaker == null) return
   $.process.send({ token: speaker, text: `${JSON.stringify(line)}\n` }).catch(error => $.ui.log(`speaking failed: ${error}`, { to: 'debug' }))
@@ -102,6 +123,7 @@ function flush($: EngineInterface): void {
 async function listen($: EngineInterface): Promise<void> {
   const home = await $.env.get('HOME')
   let buffer = ''
+  let calls = Promise.resolve() // one after the other, in order
   for await (const { stream, text } of $.process.spawn({ argv: [`${home}/.local/bin/heyboss`, 'listen'] })) {
     if (stream !== 'stdout') continue
     buffer += text
@@ -109,7 +131,7 @@ async function listen($: EngineInterface): Promise<void> {
     buffer = lines.pop() ?? ''
     for (const line of lines) {
       if (line.startsWith('{"event"')) void deliver($, prompt(line))
-      else if (line.startsWith('{"call"')) void live($, line).catch(error => $.ui.log(`call: ${error}`))
+      else if (line.startsWith('{"call"')) calls = calls.then(() => live($, line)).catch(error => $.ui.log(`call: ${error}`))
     }
   }
 }
@@ -124,6 +146,7 @@ async function attach($: EngineInterface): Promise<void> {
   }
   // The listener only ends when something went wrong: start another one.
   attached = false
+  await hangUp($) // if a call is still going on, the next listener is told
   $.clock.after(RETRY_MS, () => attach($))
 }
 
@@ -144,6 +167,7 @@ export const register: Register = (on, options) => {
   on('turn.step', async function* ($, e, next) {
     const answer = e.agentId === undefined && call ? call.answer : 0
     if (!answer) return yield* next(e)
+    answering = { turnId: e.turnId, answer }
     const stream = next({ ...e, effort: 'low' })
     while (true) {
       const { value, done } = await stream.next()
@@ -163,6 +187,10 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined && e.turnId === turn) turn = null
+    if (e.agentId === undefined && answering?.turnId === e.turnId) {
+      speak($, { answer: answering.answer, done: true })
+      answering = null
+    }
     flush($)
     void attach($)
     return next(e)

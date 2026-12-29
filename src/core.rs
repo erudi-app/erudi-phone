@@ -5,6 +5,7 @@ use crate::imessage::{Delivery, Message, Phone, SendError};
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -100,7 +101,8 @@ pub struct Core {
     listening: AtomicBool,
     calling: AtomicBool,
     /// What happens during a call goes straight to the listener and is not kept.
-    live: Mutex<Vec<Value>>,
+    live: Mutex<VecDeque<Value>>,
+    live_changed: Condvar,
     call: Mutex<Option<Arc<Conversation>>>,
 }
 
@@ -172,7 +174,7 @@ impl Core {
         // Whatever was leaving when the program stopped has an unknown outcome.
         db.execute("UPDATE sends SET state='uncertain' WHERE state='sending'", [])?;
         Ok(Self { db: Mutex::new(db), changed: Condvar::new(), sending: Mutex::new(()), phone, host, sender, account, reminder,
-            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), live: Mutex::default(), call: Mutex::default() })
+            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), live: Mutex::default(), live_changed: Condvar::new(), call: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -518,15 +520,6 @@ impl Core {
         let result = (|| -> Result<()> {
             let mut db = self.db();
             while !stop() {
-                let live = std::mem::take(&mut *self.live.lock().unwrap());
-                if !live.is_empty() {
-                    drop(db);
-                    if live.iter().any(|v| !emit(v)) {
-                        return Ok(());
-                    }
-                    db = self.db();
-                    continue;
-                }
                 let events: Vec<Value> = unseen(&db)?.into_iter().filter(|e| e["event"].as_i64() > Some(last)).collect();
                 if events.is_empty() {
                     db = self.changed.wait_timeout(db, Duration::from_secs(60)).unwrap_or_else(|e| e.into_inner()).0;
@@ -547,9 +540,30 @@ impl Core {
         result
     }
 
+    /// What happens in a call. It has its own way to the agent: a busy database must not slow a conversation down.
     pub fn say_live(&self, value: Value) {
-        self.live.lock().unwrap().push(value);
-        self.wake();
+        self.live.lock().unwrap().push_back(value);
+        self.live_changed.notify_all();
+    }
+
+    /// Goes with `listen`, in another thread. What could not be emitted stays for the next listener.
+    pub fn listen_live(&self, mut emit: impl FnMut(&Value) -> bool, stop: impl Fn() -> bool) {
+        let mut live = self.live.lock().unwrap();
+        if self.call().is_some() && !live.iter().any(|v| v["call"] == "started") {
+            live.push_front(json!({"call": "started", "resumed": true}));
+        }
+        while !stop() {
+            let Some(next) = live.front().cloned() else {
+                live = self.live_changed.wait_timeout(live, Duration::from_secs(60)).unwrap_or_else(|e| e.into_inner()).0;
+                continue;
+            };
+            drop(live);
+            if !emit(&next) {
+                return;
+            }
+            live = self.live.lock().unwrap();
+            live.pop_front();
+        }
     }
 
     pub fn call(&self) -> Option<Arc<Conversation>> {
@@ -562,6 +576,9 @@ impl Core {
     }
 
     pub fn set_call(&self, call: Option<Arc<Conversation>>) {
+        if call.is_none() && !self.has_listener() {
+            self.live.lock().unwrap().clear(); // the summary of the call says it all
+        }
         self.calling.store(call.is_some(), Ordering::SeqCst);
         *self.call.lock().unwrap() = call;
     }
@@ -576,8 +593,12 @@ impl Core {
 
     /// Wakes the listener so that it looks at its `stop` condition.
     pub fn wake(&self) {
-        let _db = self.db();
-        self.changed.notify_all();
+        {
+            let _db = self.db();
+            self.changed.notify_all();
+        }
+        let _live = self.live.lock().unwrap();
+        self.live_changed.notify_all();
     }
 
     /// Messages must be running for replies to come in, even when nothing is being sent.

@@ -133,7 +133,19 @@ impl Tools for CallTools {
 
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {
         self.characters.fetch_add(text.chars().count(), Ordering::Relaxed);
-        self.voice.say(text, sound)
+        let mut begun = false;
+        let said = self.voice.say(text, |samples| {
+            begun |= !samples.is_empty();
+            sound(samples)
+        });
+        match said {
+            // Better a plain voice than a missing sentence.
+            Err(e) if !begun => {
+                eprintln!("voice: {e:#}, using the one of macOS");
+                Voice::mac(&self.config).say(text, sound)
+            }
+            other => other,
+        }
     }
 }
 

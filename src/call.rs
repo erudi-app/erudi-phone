@@ -10,18 +10,24 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::process::Command;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 const TO_CALL: &str = "BlackHole 2ch"; // what FaceTime uses as its microphone
 const FROM_CALL: &str = "BlackHole 16ch"; // what FaceTime uses as its speaker
-const APPS: [&str; 5] = ["NotificationCenter", "FaceTime", "Phone", "UIKitSystem", "CoreServicesUIAgent"];
 
 struct Element(AXUIElementRef);
 
 impl Drop for Element {
     fn drop(&mut self) {
         unsafe { core_foundation::base::CFRelease(self.0 as CFTypeRef) }
+    }
+}
+
+impl Clone for Element {
+    fn clone(&self) -> Self {
+        unsafe { core_foundation::base::CFRetain(self.0 as CFTypeRef) };
+        Self(self.0)
     }
 }
 
@@ -58,9 +64,9 @@ impl Element {
     }
 }
 
-/// Every visible element of the programs that can show a call, menus left out.
-fn walk(visit: &mut impl FnMut(&str, usize, &Element) -> bool) {
-    for app in APPS {
+/// Every visible element of these programs, menus left out.
+fn walk(apps: &[&str], visit: &mut impl FnMut(usize, &Element) -> bool) {
+    for app in apps {
         let Ok(found) = process::run(Command::new("/usr/bin/pgrep").args(["-x", app]), Duration::from_secs(5)) else { continue };
         for pid in found.out.lines().filter_map(|l| l.trim().parse::<i32>().ok()) {
             let root = Element(unsafe { AXUIElementCreateApplication(pid) });
@@ -75,7 +81,7 @@ fn walk(visit: &mut impl FnMut(&str, usize, &Element) -> bool) {
                 if element.text("AXRole").starts_with("AXMenu") {
                     continue;
                 }
-                if !visit(app, depth, &element) {
+                if !visit(depth, &element) {
                     return;
                 }
                 if depth < 14 {
@@ -115,68 +121,136 @@ fn has_clock(text: &str) -> bool {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum State {
     Idle,
+    /// macOS wants the call confirmed.
     Asking,
+    Incoming,
     Ringing,
     Connected,
 }
 
-fn state_of(texts: &[String]) -> State {
-    let has = |what: &str| texts.iter().any(|t| t.contains(what));
-    if has("Cliquez pour appeler") || has("Click to Call") {
+const HANG_UP: [&str; 2] = ["Raccrocher", "End"];
+const CALL: [&str; 2] = ["Appeler", "Call"];
+const ACCEPT: [&str; 4] = ["Accepter", "Répondre", "Accept", "Answer"];
+const DECLINE: [&str; 2] = ["Refuser", "Decline"];
+
+/// A button with exactly this name.
+fn is_button(text: &str, names: &[&str]) -> bool {
+    text.starts_with("AXButton") && text.split(" | ").any(|part| names.contains(&part.trim()))
+}
+
+fn has_button<T: AsRef<str>>(texts: &[T], names: &[&str]) -> bool {
+    texts.iter().any(|t| is_button(t.as_ref(), names))
+}
+
+/// What one FaceTime banner is about.
+fn state_of<T: AsRef<str>>(banner: &[T]) -> State {
+    if has_button(banner, &HANG_UP) {
+        if banner.iter().any(|t| has_clock(t.as_ref())) { State::Connected } else { State::Ringing }
+    } else if has_button(banner, &ACCEPT) && has_button(banner, &DECLINE) {
+        State::Incoming
+    } else if has_button(banner, &CALL) {
         State::Asking
-    } else if !has("Raccrocher") && !has("End") && !has("FaceTime audio") && !has("FaceTime Audio") {
-        State::Idle
-    } else if texts.iter().any(|t| has_clock(t)) {
-        State::Connected
     } else {
-        State::Ringing
+        State::Idle
     }
 }
 
-/// Texts of the call banner and of the Phone window; the rest of the notification centre is ignored.
-fn call_texts() -> Vec<String> {
-    let mut texts = Vec::new();
-    let mut banner = None;
-    walk(&mut |app, depth, e| {
+/// Who the banner names: everything before ", FaceTime". "Maybe: Owner", or a group with the owner in it, is somebody else.
+fn is_from<T: AsRef<str>>(banner: &[T], owner: &str) -> bool {
+    let owner = plain(owner);
+    let owner = owner.trim();
+    !owner.is_empty() && banner.iter().flat_map(|t| t.as_ref().split(" | ")).filter_map(|part| part.split_once(", FaceTime")).any(|(who, _)| who.trim() == owner)
+}
+
+type Banner = Vec<(String, Element)>;
+
+/// The FaceTime banners on screen. Nothing else is read: other windows can hold names, times and buttons that look alike.
+fn banners() -> Vec<Banner> {
+    let mut found: Vec<Banner> = Vec::new();
+    let mut inside = None;
+    walk(&["NotificationCenter"], &mut |depth, e| {
         let text = plain(&e.describe());
-        if app == "NotificationCenter" {
-            if banner.is_some_and(|b| depth <= b) {
-                banner = None;
-            }
-            if text.contains("FACETIME_NOTIFICATION") {
-                banner = Some(depth);
-            }
-            if banner.is_none() {
-                return true;
-            }
+        if inside.is_some_and(|top| depth <= top) {
+            inside = None;
         }
-        texts.push(text);
+        if inside.is_none() && text.contains("FACETIME_NOTIFICATION") {
+            inside = Some(depth);
+            found.push(Vec::new());
+        }
+        if let (Some(_), Some(banner)) = (inside, found.last_mut()) {
+            banner.push((text, e.clone()));
+        }
         true
     });
-    texts
+    found
 }
 
-fn press(label: &str) -> bool {
-    let mut pressed = false;
-    walk(&mut |_, _, e| {
-        if !pressed && e.text("AXRole") == "AXButton" && [e.text("AXTitle"), e.text("AXDescription")].iter().any(|t| plain(t).trim() == label) {
-            pressed = e.press();
-        }
-        !pressed
-    });
-    pressed
+fn texts(banner: &Banner) -> Vec<&str> {
+    banner.iter().map(|(text, _)| text.as_str()).collect()
 }
 
+fn press(banner: &Banner, names: &[&str]) -> bool {
+    banner.iter().find(|(text, _)| is_button(text, names)).is_some_and(|(_, e)| e.press())
+}
+
+fn find(state: State) -> Option<Banner> {
+    banners().into_iter().find(|b| state_of(&texts(b)) == state)
+}
+
+pub fn state() -> State {
+    let all: Vec<State> = banners().iter().map(|b| state_of(&texts(b))).collect();
+    [State::Connected, State::Ringing, State::Asking, State::Incoming].into_iter().find(|s| all.contains(s)).unwrap_or(State::Idle)
+}
+
+/// The screen can be read wrong once: `Idle` only counts when it lasts.
 fn wait_for(wanted: &[State], limit: u64) -> Option<State> {
     let deadline = Instant::now() + Duration::from_secs(limit);
+    let mut idle = 0;
     while Instant::now() < deadline {
-        let state = state_of(&call_texts());
-        if wanted.contains(&state) {
+        let state = state();
+        idle = if state == State::Idle { idle + 1 } else { 0 };
+        if wanted.contains(&state) && (state != State::Idle || idle >= SURE) {
             return Some(state);
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     None
+}
+
+const SURE: usize = 5;
+
+/// Returns when the call has ended, or when `leave` says so.
+pub fn wait_for_end(mut leave: impl FnMut() -> bool) {
+    let mut gone = 0;
+    while gone < SURE && !leave() {
+        // The banner may have been put away while the call goes on in a window.
+        gone = if state() == State::Connected || hang_up_button().is_some() { 0 } else { gone + 1 };
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+/// In a window of FaceTime or Phone, for want of a banner.
+fn hang_up_button() -> Option<Element> {
+    let mut found = None;
+    walk(&["FaceTime", "Phone"], &mut |_, e| {
+        if is_button(&plain(&e.describe()), &HANG_UP) {
+            found = Some(e.clone());
+        }
+        found.is_none()
+    });
+    found
+}
+
+/// False when a call is still there afterwards.
+pub fn hang_up() -> bool {
+    for _ in 0..3 {
+        let pressed = find(State::Connected).or_else(|| find(State::Ringing)).is_some_and(|b| press(&b, &HANG_UP)) || hang_up_button().is_some_and(|b| b.press());
+        if !pressed && matches!(state(), State::Idle | State::Incoming) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    !matches!(state(), State::Connected | State::Ringing)
 }
 
 /// Where the sound of the call is available. Both stop when this is dropped.
@@ -226,99 +300,62 @@ pub fn ring(owner: &str) -> Result<()> {
     if wait_for(&[State::Asking], 20).is_none() {
         bail!("macOS did not offer the call");
     }
-    if !press("Appeler") && !press("Call") {
+    if !find(State::Asking).is_some_and(|b| press(&b, &CALL)) {
         bail!("the call button could not be pressed");
     }
-    wait_for(&[State::Ringing, State::Connected], 10).context("the call did not start")?;
-    match wait_for(&[State::Connected, State::Idle], 60) {
-        Some(State::Connected) => Ok(()),
-        Some(_) => bail!("no answer"),
+    let answered = match wait_for(&[State::Ringing, State::Connected], 10) {
+        Some(_) => wait_for(&[State::Connected, State::Idle], 60) == Some(State::Connected),
         None => {
             hang_up();
-            bail!("no answer")
+            bail!("the call did not start");
         }
+    };
+    if !answered {
+        hang_up();
+        bail!("no answer");
     }
-}
-
-const ACCEPT: [&str; 4] = ["Accepter", "Répondre", "Accept", "Answer"];
-const DECLINE: [&str; 2] = ["Refuser", "Decline"];
-
-/// Texts shown by an incoming FaceTime call, or nothing when there is none.
-fn incoming(texts: &[String]) -> bool {
-    let button = |names: &[&str]| texts.iter().any(|t| t.starts_with("AXButton") && t.split(" | ").any(|part| names.contains(&part.trim())));
-    button(&ACCEPT) && button(&DECLINE)
-}
-
-/// The name must be a whole text of its own: "Maybe: Owner", or a group with the owner in it, is somebody else.
-fn is_from(texts: &[String], owner: &str) -> bool {
-    let owner = plain(owner);
-    texts.iter().flat_map(|t| t.split(" | ").flat_map(|part| part.split(", "))).any(|part| part.trim() == owner.trim())
-}
-
-/// Waits for an incoming call, and says whether it is from the owner. Looks at nothing but whether a banner is there most of the time.
-pub fn wait_for_owner(owner: Option<&str>) -> bool {
-    let mut reported = false;
-    loop {
-        std::thread::sleep(Duration::from_millis(700));
-        if !banner() {
-            reported = false;
-            continue;
-        }
-        let texts = call_texts();
-        if !incoming(&texts) {
-            continue;
-        }
-        if owner.is_some_and(|o| is_from(&texts, o)) {
-            return true;
-        }
-        if !std::mem::replace(&mut reported, true) {
-            eprintln!("incoming call not picked up, the banner says: {texts:?}");
-        }
-    }
-}
-
-fn banner() -> bool {
-    static PID: Mutex<Option<i32>> = Mutex::new(None);
-    let mut pid = PID.lock().unwrap();
-    if !pid.is_some_and(|p| unsafe { libc::kill(p, 0) } == 0) {
-        *pid = process::run(Command::new("/usr/bin/pgrep").args(["-x", "NotificationCenter"]), Duration::from_secs(5)).ok()
-            .and_then(|o| o.out.lines().next().and_then(|l| l.trim().parse().ok()));
-    }
-    let Some(pid) = *pid else { return false };
-    let root = Element(unsafe { AXUIElementCreateApplication(pid) });
-    unsafe { AXUIElementSetMessagingTimeout(root.0, 0.5) };
-    !root.children().is_empty()
-}
-
-/// Picks up. The caller has been checked by `wait_for_owner`; checked again, the banner may have changed.
-pub fn pick_up(owner: &str) -> Result<()> {
-    let texts = call_texts();
-    if !incoming(&texts) || !is_from(&texts, owner) {
-        bail!("the call is gone");
-    }
-    if !ACCEPT.iter().any(|label| press(label)) {
-        bail!("the call could not be picked up");
-    }
-    wait_for(&[State::Connected], 15).context("the call did not connect")?;
     Ok(())
 }
 
-pub fn state() -> State {
-    state_of(&call_texts())
+/// Waits for an incoming call from the owner. Calls from anyone else are left alone.
+pub fn wait_for_owner(owner: impl Fn() -> Option<String>) -> String {
+    let mut reported = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(700));
+        let Some(banner) = find(State::Incoming) else {
+            reported = false;
+            continue;
+        };
+        match owner() {
+            Some(name) if is_from(&texts(&banner), &name) => return name,
+            _ if !std::mem::replace(&mut reported, true) => eprintln!("incoming call left alone, its banner says: {:?}", texts(&banner)),
+            _ => {}
+        }
+    }
 }
 
-pub fn hang_up() {
-    if !press("Raccrocher") {
-        press("End");
+/// Picks up, on the very banner that names the owner.
+pub fn pick_up(owner: &str) -> Result<()> {
+    let banner = banners().into_iter().find(|b| state_of(&texts(b)) == State::Incoming && is_from(&texts(b), owner)).context("the call is gone")?;
+    if !press(&banner, &ACCEPT) {
+        bail!("the call could not be picked up");
     }
+    if wait_for(&[State::Connected], 15).is_none() {
+        hang_up();
+        bail!("the call did not connect");
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn banner(texts: &[&str]) -> Vec<String> {
+        texts.iter().map(|t| plain(t)).collect()
+    }
     fn state(texts: &[&str]) -> State {
-        state_of(&texts.iter().map(|t| plain(t)).collect::<Vec<_>>())
+        state_of(&banner(texts))
     }
 
     /// Texts seen on macOS 26.5 in French.
@@ -328,18 +365,20 @@ mod tests {
         assert_eq!(state(&["AXButton | Appeler", "AXGenericElement | Owner, Cliquez pour appeler", "AvatarView | FaceTime audio"]), State::Asking);
         assert_eq!(state(&["\u{202a}Owner\u{202c}, FaceTime\u{a0}audio…", "AXButton | Raccrocher"]), State::Ringing);
         assert_eq!(state(&["\u{202a}Owner\u{202c}, FaceTime\u{a0}audio\u{a0}- , 0:00", "AXButton | Raccrocher"]), State::Connected);
-        assert_eq!(state(&["_NS:15 | FaceTime audio\u{202f}1:02:03"]), State::Connected);
+        assert_eq!(state(&["Owner, FaceTime audio", "14:32", "End of the week"]), State::Idle, "a missed call is not a call");
     }
 
     /// Layout supposed from the outgoing banner, to be confirmed by a real call.
     #[test]
     fn picks_up_only_for_the_owner() {
-        let banner = |who: &str| [format!("AXGroup | {who}, FaceTime\u{a0}audio"), "AXButton | Accepter".into(), "AXButton | Refuser".into()].map(|t| plain(&t)).to_vec();
-        assert!(incoming(&banner("Owner")) && is_from(&banner("\u{202a}Owner\u{202c}"), "Owner"));
-        for other in ["Peut-être : Owner", "Owner et 2 autres", "Someone", "Owner Junior"] {
-            assert!(!is_from(&banner(other), "Owner"), "{other}");
+        let from = |who: &str| banner(&[&format!("AXGenericElement | {who}, FaceTime\u{a0}audio"), "AXButton | Accepter", "AXButton | Refuser"]);
+        assert_eq!(state_of(&from("Owner")), State::Incoming);
+        assert!(is_from(&from("\u{202a}Owner\u{202c}"), "Owner"));
+        for other in ["Peut-être : Owner", "Owner et 2 autres", "Owner, Bob", "Bob, Owner", "Someone", "Owner Junior", ""] {
+            assert!(!is_from(&from(other), "Owner"), "{other}");
         }
-        assert!(!incoming(&["AXButton | Raccrocher".into(), "Accepter les réunions".into()]));
+        assert!(!is_from(&from("Owner"), "") && !is_from(&from(""), " "), "no name, no call");
+        assert_eq!(state(&["AXButton | Accepter", "Refuser les réunions"]), State::Idle);
     }
 
     #[test]

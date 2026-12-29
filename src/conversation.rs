@@ -24,6 +24,12 @@ fn finished(text: &str) -> bool {
     text.is_empty() || (text.ends_with(['.', '!', '?']) && !text.ends_with("..") && !text.to_lowercase().ends_with("euh."))
 }
 
+/// Sounds, not words.
+fn murmur(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(|w| matches!(w, "hum" | "ah" | "euh") || w.chars().all(|c| matches!(c, 'm' | 'h')))
+}
+
 /// Short words that do ask the agent to stop.
 fn wants_silence(text: &str) -> bool {
     let text = text.to_lowercase();
@@ -45,6 +51,8 @@ pub trait Tools: Send + Sync {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FromAgent {
     Text { answer: u64, text: String },
+    /// Nothing more is coming for now: a tool is running, or the end is near.
+    Step { answer: u64 },
     Done { answer: u64 },
 }
 
@@ -116,6 +124,7 @@ impl Conversation {
             self.player.add(sound)
         }) {
             eprintln!("voice: {e:#}");
+            self.log.lock().unwrap().push(json!({"agent": text, "not_said": true}));
         }
         if self.turn.lock().unwrap().round == round {
             self.player.complete();
@@ -140,10 +149,17 @@ impl Conversation {
 
     pub fn from_agent(&self, message: FromAgent) {
         let mut turn = self.turn.lock().unwrap();
+        let mut step = false;
         let pieces: Vec<String> = match message {
             FromAgent::Text { answer, text } if answer == turn.asked => turn.sentences.push(&text),
+            FromAgent::Step { answer } if answer == turn.asked => {
+                let rest = turn.sentences.finish().into_iter().collect();
+                step = true;
+                rest
+            }
             FromAgent::Done { answer } if answer == turn.asked => {
                 turn.done = true;
+                turn.asked_at = None;
                 turn.sentences.finish().into_iter().collect()
             }
             _ => return,
@@ -156,18 +172,22 @@ impl Conversation {
         for piece in pieces {
             self.queue(&mut turn, piece);
         }
+        if step && !turn.done {
+            turn.asked_at = Some(Instant::now());
+        }
     }
 
     /// Runs the owner's side until `over` says the call has ended.
     pub fn listen(&self, heard: &mpsc::Receiver<Vec<f32>>, over: impl Fn() -> bool) {
         let mut ear = Ear::default();
-        let mut ready: Option<std::thread::JoinHandle<String>> = None;
-        let mut text = String::new();
+        let mut ready: Option<std::thread::JoinHandle<Option<String>>> = None;
+        // Nothing when it could not be recognised, which is not the same as nothing said.
+        let mut text = Some(String::new());
         while !over() {
             let samples = match heard.recv_timeout(Duration::from_millis(200)) {
                 Ok(samples) => samples,
                 Err(mpsc::RecvTimeoutError::Timeout) => Vec::new(),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             };
             // In small pieces: a turn must be finished before the sound that follows it is heard.
             for part in samples.chunks(crate::ear::RATE / 50) {
@@ -179,23 +199,32 @@ impl Conversation {
                         // Transcribed during the pause: when it turns out to be the end, the text is already there.
                         Heard::Pause(speech) => {
                             let tools = self.tools.clone();
-                            ready = Some(std::thread::spawn(move || tools.recognize(&speech).unwrap_or_else(|e| {
-                                eprintln!("recognition: {e:#}");
-                                String::new()
-                            })));
+                            ready = Some(std::thread::spawn(move || tools.recognize(&speech).inspect_err(|e| eprintln!("recognition: {e:#}")).ok()));
                         }
                         Heard::Silence => {
-                            text = ready.take().and_then(|r| r.join().ok()).unwrap_or_default();
-                            if finished(&text) {
+                            text = ready.take().and_then(|r| r.join().ok()).flatten();
+                            if text.as_deref().is_none_or(finished) {
                                 ear.finish();
-                                self.turn_over(&text);
+                                self.turn_over(text.take(), ear.voiced());
                             }
                         }
-                        Heard::End => self.turn_over(&text),
+                        Heard::End => {
+                            if let Some(last) = ready.take() {
+                                text = last.join().ok().flatten();
+                            }
+                            self.turn_over(text.take(), ear.voiced());
+                        }
                     }
                 }
             }
             self.fill_silence();
+        }
+        // Hung up right after the last words: nobody will answer them, but they are in the transcript.
+        if let Some(speech) = ear.unfinished()
+            && let Ok(text) = self.tools.recognize(&speech)
+            && !text.trim().is_empty()
+        {
+            self.log.lock().unwrap().push(json!({"owner": text.trim(), "just_before_hanging_up": true}));
         }
     }
 
@@ -211,18 +240,28 @@ impl Conversation {
         }
     }
 
-    fn turn_over(&self, text: &str) {
+    fn turn_over(&self, text: Option<String>, voiced: Duration) {
         self.tools.next_turn();
+        let unreadable = match &text {
+            None => voiced >= Duration::from_millis(500),
+            Some(text) => text.trim().is_empty() && voiced >= Duration::from_secs(2),
+        };
+        let text = text.as_deref().unwrap_or_default();
         if self.turn.lock().unwrap().held.is_none() {
             // Quick words, but real ones: "I have a question".
-            if wants_silence(text) || text.split_whitespace().count() > 2 {
+            // Or a short answer to a question that has just ended.
+            let over = {
+                let turn = self.turn.lock().unwrap();
+                turn.done && turn.waiting.is_empty() && !self.player.busy()
+            };
+            if wants_silence(text) || text.split_whitespace().count() > 2 || (over && !text.trim().is_empty() && !murmur(text)) {
                 self.interrupted();
             } else if !text.trim().is_empty() {
                 self.log.lock().unwrap().push(json!({"owner": text.trim(), "while_listening": true}));
             }
         }
         if self.turn.lock().unwrap().held.is_some() {
-            self.owner_said(text);
+            self.owner_said(text, unreadable);
         }
         self.turn.lock().unwrap().talking = false;
         self.player.lower(false);
@@ -241,11 +280,11 @@ impl Conversation {
         turn.held = Some(held);
     }
 
-    fn owner_said(&self, text: &str) {
+    fn owner_said(&self, text: &str, unreadable: bool) {
         let mut turn = self.turn.lock().unwrap();
         let text = text.trim();
         let held = turn.held.take().unwrap_or_default();
-        if (!held.is_empty() || !turn.done) && (text.is_empty() || only_listening(text)) {
+        if (!held.is_empty() || !turn.done) && !unreadable && (text.is_empty() || only_listening(text)) {
             // A noise, or "ok": go on where it stopped.
             if !text.is_empty() {
                 self.log.lock().unwrap().push(json!({"owner": text}));
@@ -266,7 +305,10 @@ impl Conversation {
             self.log.lock().unwrap().push(json!({"agent": unheard, "interrupted": true}));
             words["interrupted"] = unheard.into();
         }
-        if !text.is_empty() {
+        if unreadable {
+            words["unreadable"] = true.into();
+            self.log.lock().unwrap().push(json!({"owner": Value::Null, "unreadable": true}));
+        } else if !text.is_empty() {
             self.log.lock().unwrap().push(json!({"owner": text}));
         }
         if let Some(opening) = self.opening.lock().unwrap().take() {
@@ -281,10 +323,10 @@ impl Conversation {
                 return;
             }
             words["opening_not_said"] = opening.into();
-        } else if text.is_empty() {
+        } else if text.is_empty() && !unreadable {
             return;
         }
-        if !words["continued"].is_boolean() {
+        if !words["continued"].is_boolean() && !text.is_empty() {
             turn.said = text.into();
         }
         turn.noticed = false;
@@ -294,6 +336,7 @@ impl Conversation {
         turn.asked_at = Some(Instant::now());
         turn.fillers = 0;
         *self.clock.lock().unwrap() = Some(Instant::now());
+        drop(turn); // whatever `tell` waits for must not stop the conversation
         (self.tell)(words);
     }
 
@@ -301,6 +344,10 @@ impl Conversation {
         self.keep_said();
         let mut turn = self.turn.lock().unwrap();
         let (Some(since), None, false) = (turn.asked_at, &turn.held, turn.talking) else { return };
+        if self.player.busy() || !turn.waiting.is_empty() {
+            turn.asked_at = Some(Instant::now()); // the silence has not begun
+            return;
+        }
         if let Some((after, text)) = FILLERS.get(turn.fillers)
             && since.elapsed().as_secs_f32() >= *after
         {
@@ -311,13 +358,22 @@ impl Conversation {
 
     /// Waits until everything has been said, then for a silence. False if the owner talks: they are not done.
     pub fn goodbye(&self, quiet: Duration) -> bool {
-        let round = self.turn.lock().unwrap().round;
+        let (round, asked) = {
+            let turn = self.turn.lock().unwrap();
+            if turn.held.is_some() {
+                return false;
+            }
+            (turn.round, turn.asked)
+        };
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut silent_since = Instant::now();
-        while silent_since.elapsed() < quiet && Instant::now() < deadline {
+        while silent_since.elapsed() < quiet {
+            if Instant::now() > deadline {
+                return false;
+            }
             std::thread::sleep(Duration::from_millis(20));
             let turn = self.turn.lock().unwrap();
-            if turn.round != round {
+            if turn.round != round || turn.asked != asked {
                 return false;
             }
             if turn.talking || self.player.busy() || !turn.waiting.is_empty() {
@@ -335,6 +391,11 @@ impl Conversation {
         self.log.lock().unwrap().extend(said.into_iter().map(|t| json!({"agent": t})));
     }
 
+    /// Something the agent did not write, about the call itself.
+    pub fn announce(&self, text: &str) {
+        self.queue(&mut self.turn.lock().unwrap(), text.into());
+    }
+
     pub fn transcript(&self) -> Vec<Value> {
         self.keep_said();
         self.log.lock().unwrap().clone()
@@ -350,7 +411,8 @@ mod tests {
     struct Fake(Mutex<Vec<&'static str>>);
     impl Tools for Fake {
         fn recognize(&self, _: &[f32]) -> Result<String> {
-            Ok(self.0.lock().unwrap().first().copied().unwrap_or_default().into())
+            let text = self.0.lock().unwrap().first().copied().unwrap_or_default();
+            if text == "FAIL" { Err(anyhow::anyhow!("no network")) } else { Ok(text.into()) }
         }
         fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {
             sound(vec![0.5; RATE / 10 * text.split_whitespace().count()]);
@@ -581,6 +643,74 @@ mod tests {
         c.sound(1000, 0.0);
         assert_eq!(c.told(2)["said"], "Stop !");
         assert!(!c.talk.player.busy());
+    }
+
+    #[test]
+    fn a_short_yes_at_the_end_of_the_question_is_an_answer() {
+        let c = call("Hi.");
+        let n = asked(&c);
+        c.agent(n, "Je livre maintenant ? ");
+        c.talk.from_agent(FromAgent::Done { answer: n });
+        until(|| c.talk.player.busy());
+        std::thread::sleep(Duration::from_millis(50));
+        *c.tools.0.lock().unwrap() = vec!["Oui."];
+        c.sound(200, 0.004); // while the last word is being said
+        std::thread::sleep(Duration::from_millis(50));
+        c.hear(1000);
+        c.sound(1000, 0.0);
+        assert!(c.told(2)["said"].as_str().unwrap().ends_with("Oui."));
+    }
+
+    #[test]
+    fn an_ok_during_a_tool_is_not_a_new_request() {
+        let c = call("Hi.");
+        let n = asked(&c);
+        c.agent(n, "Je regarde. ");
+        c.talk.from_agent(FromAgent::Step { answer: n });
+        until(|| c.talk.player.busy());
+        std::thread::sleep(Duration::from_millis(50));
+        c.hear(1000);
+        c.owner("Ok.");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(c.told.lock().unwrap().len(), 1);
+        assert!(c.talk.turn.lock().unwrap().asked_at.is_some(), "a long tool gets its fillers");
+        c.agent(n, "Voilà. ");
+        until(|| c.talk.player.busy());
+    }
+
+    #[test]
+    fn speech_that_cannot_be_read_is_not_taken_for_a_noise() {
+        let c = call("Hi.");
+        asked(&c);
+        c.owner("FAIL");
+        let told = c.told(2);
+        assert_eq!((told["said"].as_str(), told["unreadable"].as_bool()), (Some(""), Some(true)));
+        assert!(c.talk.transcript().iter().any(|l| l["unreadable"] == true));
+    }
+
+    #[test]
+    fn the_last_words_before_hanging_up_are_kept() {
+        let c = call("Hi.");
+        asked(&c);
+        *c.tools.0.lock().unwrap() = vec!["Oui vas-y, livre."];
+        c.sound(700, 0.004);
+        let Call { talk, line, .. } = c;
+        drop(line);
+        until(|| talk.transcript().last().is_some_and(|l| l["owner"] == "Oui vas-y, livre."));
+    }
+
+    #[test]
+    fn does_not_hang_up_on_someone_already_talking() {
+        let c = call("Hi.");
+        let n = asked(&c);
+        c.agent(n, "Salut ! ");
+        c.talk.from_agent(FromAgent::Done { answer: n });
+        std::thread::sleep(Duration::from_millis(50));
+        c.hear(1000);
+        *c.tools.0.lock().unwrap() = vec!["Attends, encore une question."];
+        c.sound(700, 0.004);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!c.talk.goodbye(Duration::from_millis(100)));
     }
 
     #[test]

@@ -817,3 +817,15 @@ fn takes_over_the_previous_database() {
     let all = events(&core);
     assert_eq!((all.len(), all[0]["text"].as_str(), ids(&all[0]["topics"])), (1, Some("new"), vec![4]));
 }
+
+#[test]
+fn words_of_a_call_wait_for_the_next_listener_when_one_goes_away() {
+    let (_world, core) = start();
+    for n in 1..=3 {
+        core.say_live(json!({"n": n}));
+    }
+    let mut seen = Vec::new();
+    core.listen_live(|v| { seen.push(v["n"].as_i64()); seen.len() < 2 }, || false);
+    core.listen_live(|v| { seen.push(v["n"].as_i64()); seen.len() < 4 }, || false);
+    assert_eq!(seen, [Some(1), Some(2), Some(2), Some(3)], "the one that was not received comes again");
+}
