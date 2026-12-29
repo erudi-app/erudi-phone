@@ -387,9 +387,10 @@ fn a_reaction_is_an_answer_but_removing_it_is_not() {
     let like = |added| Some(Reaction { kind: "like".into(), target: "G1".into(), added });
     world.receive("", |m| m.reaction = like(false));
     assert!(events(&core).is_empty());
-    world.receive("", |m| m.reaction = like(true));
+    world.receive("Liked “Ship it?”", |m| m.reaction = like(true));
     let e = &events(&core)[0];
     assert_eq!((e["type"].as_str(), e["reaction"].as_str(), ids(&e["topics"])), (Some("reaction"), Some("like"), vec![1]));
+    assert_eq!(e["text"], "", "Messages writes a sentence that quotes us: it is not something the owner said");
 }
 
 fn texts(core: &Core) -> Vec<(String, String)> {

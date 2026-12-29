@@ -389,6 +389,7 @@ impl Core {
         let mut event = json!({"type": kind, "text": m.text, "received_at": received});
         if let Some(reaction) = &m.reaction {
             event["reaction"] = reaction.kind.clone().into();
+            event["text"] = "".into(); // Messages describes the reaction and quotes us: not the owner's words
         }
         if !m.voice && m.attachments > 0 {
             event["attachments"] = m.attachments.into();
