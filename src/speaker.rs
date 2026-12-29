@@ -1,0 +1,267 @@
+//! What the agent says: text cut into sentences, turned into sound, played, and cut short when interrupted.
+
+use crate::{config::Config, process};
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// Cuts a stream of text into pieces worth saying. The first one is short, so that the answer starts early.
+#[derive(Default)]
+pub struct Sentences {
+    text: String,
+    first_said: bool,
+}
+
+impl Sentences {
+    pub fn push(&mut self, more: &str) -> Vec<String> {
+        self.text.push_str(more);
+        let mut out = Vec::new();
+        while let Some(end) = self.cut() {
+            let rest = self.text.split_off(end);
+            let piece = plain(&std::mem::replace(&mut self.text, rest));
+            if !piece.is_empty() {
+                self.first_said = true;
+                out.push(piece);
+            }
+        }
+        out
+    }
+
+    /// The model has finished: whatever is left is said too.
+    pub fn finish(&mut self) -> Option<String> {
+        self.first_said = false;
+        Some(plain(&std::mem::take(&mut self.text))).filter(|t| !t.is_empty())
+    }
+
+    /// Where the first complete piece ends. A mark only counts once something follows it: "3.5" is not two sentences.
+    fn cut(&self) -> Option<usize> {
+        let mut all = self.text.char_indices().peekable();
+        while let Some((at, c)) = all.next() {
+            let Some((next, after)) = all.peek().copied() else { return (c == '\n').then_some(at + 1) };
+            let enough = self.text[..at].chars().count() >= if self.first_said { 80 } else { 30 };
+            if c == '\n' || (after.is_whitespace() && (matches!(c, '.' | '!' | '?' | '…' | ':') || (enough && matches!(c, ',' | ';')))) {
+                return Some(next);
+            }
+        }
+        None
+    }
+}
+
+/// Without what only makes sense on a screen.
+fn plain(text: &str) -> String {
+    let text = text.trim().trim_start_matches(['#', '-', '>', '|', ' ', '•']);
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("](") {
+        out.push_str(&rest[..open]);
+        rest = rest[open..].split_once(')').map_or("", |(_, r)| r);
+    }
+    out.push_str(rest);
+    out.replace(['*', '`', '[', ']', '#', '|', '_'], "").trim().to_string()
+}
+
+pub enum Voice {
+    /// The voice built into macOS: free, plain, always there.
+    Mac { name: String },
+    Mistral { key: String, voice: String, model: String },
+}
+
+impl Voice {
+    pub fn new(config: &Config) -> Result<Self> {
+        let Some(voice) = &config.mistral_voice else {
+            return Ok(Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) });
+        };
+        let found = process::run(Command::new("/usr/bin/security").args(["find-generic-password", "-s", "heyboss-mistral", "-w"]), Duration::from_secs(10))?;
+        if !found.ok {
+            bail!("the Mistral key is not in the keychain (service heyboss-mistral)");
+        }
+        let model = config.mistral_model.clone().unwrap_or_else(|| "voxtral-mini-tts-3-1".into());
+        Ok(Voice::Mistral { key: found.out.trim().into(), voice: voice.clone(), model })
+    }
+
+    /// Calls `sound` with 48 kHz samples as soon as they exist, until it returns false.
+    pub fn say(&self, text: &str, mut sound: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
+        match self {
+            Voice::Mac { name } => {
+                let file = std::env::temp_dir().join(format!("heyboss-say-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
+                let done = process::run(Command::new("/usr/bin/say").args(["-v", name, "--data-format=LEI16@48000", "-o"]).arg(&file).arg("--").arg(text), Duration::from_secs(30));
+                let samples = hound::WavReader::open(&file).context("say produced nothing").and_then(|r| Ok(r.into_samples::<i16>().collect::<Result<Vec<_>, _>>()?));
+                let _ = std::fs::remove_file(&file);
+                done?;
+                sound(samples?.into_iter().map(|s| s as f32 / 32_768.0).collect());
+            }
+            Voice::Mistral { key, voice, model } => {
+                let body = serde_json::json!({"model": model, "voice_id": voice, "input": text, "response_format": "pcm", "stream": true});
+                let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).build().into();
+                let mut answer = agent.post("https://api.mistral.ai/v1/audio/speech").header("Authorization", format!("Bearer {key}"))
+                    .header("Content-Type", "application/json").send(body.to_string())?;
+                if answer.status() != 200 {
+                    let why = answer.body_mut().read_to_string().unwrap_or_default();
+                    bail!("Mistral answered {}: {}", answer.status(), why.chars().take(300).collect::<String>());
+                }
+                let mut decoder = Pcm24::default();
+                for line in BufReader::new(answer.into_body().into_reader()).lines() {
+                    let line = line?;
+                    let Some(data) = line.strip_prefix("data:") else { continue };
+                    let Ok(event) = serde_json::from_str::<serde_json::Value>(data.trim()) else { continue };
+                    if let Some(audio) = event["audio_data"].as_str()
+                        && !sound(decoder.decode(&base64::engine::general_purpose::STANDARD.decode(audio)?))
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 24 kHz float samples to 48 kHz. Pieces can end in the middle of a sample.
+#[derive(Default)]
+struct Pcm24 {
+    rest: Vec<u8>,
+    last: f32,
+}
+
+impl Pcm24 {
+    fn decode(&mut self, bytes: &[u8]) -> Vec<f32> {
+        self.rest.extend(bytes);
+        let whole = self.rest.len() / 4 * 4;
+        let ready: Vec<u8> = self.rest.drain(..whole).collect();
+        ready.chunks_exact(4).flat_map(|b| {
+            let s = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            let middle = (self.last + s) / 2.0;
+            self.last = s;
+            [middle, s]
+        }).collect()
+    }
+}
+
+struct Piece {
+    text: String,
+    samples: VecDeque<f32>,
+    begun: bool,
+    complete: bool,
+}
+
+/// The queue between the voice and the call. It remembers what has really been heard.
+#[derive(Default)]
+pub struct Player {
+    pieces: Mutex<VecDeque<Piece>>,
+    said: Mutex<Vec<String>>,
+}
+
+impl Player {
+    pub fn announce(&self, text: &str) {
+        self.pieces.lock().unwrap().push_back(Piece { text: text.into(), samples: VecDeque::new(), begun: false, complete: false });
+    }
+
+    /// Adds sound to the last announced piece. False when it was cut meanwhile.
+    pub fn add(&self, samples: Vec<f32>) -> bool {
+        let mut pieces = self.pieces.lock().unwrap();
+        match pieces.back_mut().filter(|p| !p.complete) {
+            Some(piece) => {
+                piece.samples.extend(samples);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn complete(&self) {
+        if let Some(piece) = self.pieces.lock().unwrap().back_mut() {
+            piece.complete = true;
+        }
+    }
+
+    /// Called by the audio device.
+    pub fn fill(&self, out: &mut [f32], channels: usize) {
+        let mut pieces = self.pieces.lock().unwrap();
+        for frame in out.chunks_mut(channels) {
+            while pieces.front().is_some_and(|p| p.samples.is_empty() && p.complete) {
+                let done = pieces.pop_front().unwrap();
+                if done.begun {
+                    self.said.lock().unwrap().push(done.text);
+                }
+            }
+            let sample = pieces.front_mut().and_then(|p| {
+                let s = p.samples.pop_front();
+                p.begun |= s.is_some();
+                s
+            });
+            frame.fill(sample.unwrap_or(0.0));
+        }
+    }
+
+    #[cfg(test)]
+    pub fn busy(&self) -> bool {
+        !self.pieces.lock().unwrap().is_empty()
+    }
+
+    /// Silence at once. Returns the sentence that was cut in the middle.
+    pub fn cut(&self) -> Option<String> {
+        let mut pieces = self.pieces.lock().unwrap();
+        let cut = pieces.front().filter(|p| p.begun).map(|p| p.text.clone());
+        pieces.clear();
+        cut
+    }
+
+    /// Sentences heard in full since the last time.
+    pub fn take_said(&self) -> Vec<String> {
+        std::mem::take(&mut *self.said.lock().unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut(pieces: &[&str]) -> Vec<String> {
+        let mut s = Sentences::default();
+        let mut out: Vec<String> = pieces.iter().flat_map(|p| s.push(p)).collect();
+        out.extend(s.finish());
+        out
+    }
+
+    #[test]
+    fn speaks_as_soon_as_a_sentence_is_complete() {
+        assert_eq!(cut(&["Sal", "ut ! La version 3", ".5 est prête", ". Je liv", "re ?"]), ["Salut !", "La version 3.5 est prête.", "Je livre ?"]);
+        assert_eq!(cut(&["Alors, j'ai regardé le journal des erreurs, et tout est bon."]), ["Alors, j'ai regardé le journal des erreurs,", "et tout est bon."]);
+        assert!(cut(&["", " \n"]).is_empty());
+    }
+
+    #[test]
+    fn says_nothing_that_belongs_on_a_screen() {
+        assert_eq!(cut(&["## Bilan\n- **Trois** tests [ici](https://x.y/z) avec `cargo`\n"]), ["Bilan", "Trois tests ici avec cargo"]);
+    }
+
+    #[test]
+    fn remembers_what_was_heard() {
+        let p = Player::default();
+        for text in ["one", "two", "three"] {
+            p.announce(text);
+            assert!(p.add(vec![0.5; 100]));
+            p.complete();
+        }
+        let mut out = vec![9.0; 300];
+        p.fill(&mut out, 2); // 150 frames: all of "one", half of "two"
+        assert_eq!((out[0], out[1], p.take_said(), p.busy()), (0.5, 0.5, vec!["one".to_string()], true));
+        assert_eq!(p.cut().as_deref(), Some("two"));
+        assert!(!p.busy() && p.take_said().is_empty() && !p.add(vec![0.1]), "late sound of a cut answer is dropped");
+        p.fill(&mut out, 2);
+        assert!(out.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn joins_samples_split_between_pieces() {
+        let bytes: Vec<u8> = [0.5f32, -0.5].iter().flat_map(|s| s.to_le_bytes()).collect();
+        let mut d = Pcm24::default();
+        let mut all = d.decode(&bytes[..3]);
+        all.extend(d.decode(&bytes[3..]));
+        assert_eq!(all, [0.25, 0.5, 0.0, -0.5]);
+    }
+}

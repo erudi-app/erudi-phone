@@ -2,6 +2,8 @@ import type { EngineInterface, Register } from 'claude-code'
 
 const RETRY_MS = 10_000
 
+type ChildToken = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
+
 type Entry = { id: number; text: string }
 
 // Not yet in the conversation: refused after an interruption, tried again every minute and at the next turn's end.
@@ -9,12 +11,52 @@ let pending: Entry[] = []
 let attached = false
 let target = ''
 
+/** A phone call in progress. `answer` numbers the owner's last words: every reply carries it. */
+let call: { answer: number; speaker: ChildToken | null } | null = null
+
 function prompt(line: string): Entry {
   const event = JSON.parse(line)
   const from = ['reply', 'reaction', 'voice', 'transcript', 'edited', 'unsent'].includes(event.type)
     ? 'iMessage from the owner'
     : 'Notice from heyboss'
   return { id: event.event, text: `${from} (follow the heyboss skill): ${line}` }
+}
+
+type Words = { answer: number; said: string; interrupted?: string; opening_not_said?: string }
+
+function spoken(words: Words): string {
+  const notes = []
+  if (words.interrupted) notes.push(`The owner cut you off while you were saying: "${words.interrupted}".`)
+  if (words.opening_not_said) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
+  return [
+    `Live phone call. The owner says: "${words.said}"`,
+    ...notes,
+    'Everything you write now is read aloud as you write it. Answer at once, in one or two short spoken sentences, in the language they speak, without markdown, lists, links or code. If you need a tool, first say so in a few words. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
+  ].join('\n')
+}
+
+async function live($: EngineInterface, line: string): Promise<void> {
+  const event = JSON.parse(line)
+  if (event.call === 'started') {
+    const home = await $.env.get('HOME')
+    call = { answer: 0, speaker: null }
+    call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/heyboss`, 'speak'] })).token
+  } else if (event.call === 'said' && call) {
+    // Set before submitting: the next model request is the one that reads these words.
+    call.answer = event.words.answer
+    const result = await $.prompt.submit({ text: spoken(event.words), wait: false })
+    if (result.drop !== undefined) $.ui.log(`words of the call not delivered: ${result.drop}`)
+  } else if (event.call === 'ended' && call) {
+    const { speaker } = call
+    call = null
+    if (speaker !== null) await $.process.close({ token: speaker })
+  }
+}
+
+function speak($: EngineInterface, line: { answer: number; text?: string }): void {
+  const speaker = call?.speaker
+  if (speaker == null) return
+  $.process.send({ token: speaker, text: `${JSON.stringify(line)}\n` }).catch(error => $.ui.log(`speaking failed: ${error}`, { to: 'debug' }))
 }
 
 async function isMine($: EngineInterface): Promise<boolean> {
@@ -58,6 +100,7 @@ async function listen($: EngineInterface): Promise<void> {
     buffer = lines.pop() ?? ''
     for (const line of lines) {
       if (line.startsWith('{"event"')) void deliver($, prompt(line))
+      else if (line.startsWith('{"call"')) void live($, line).catch(error => $.ui.log(`call: ${error}`))
     }
   }
 }
@@ -86,6 +129,22 @@ export const register: Register = (on, options) => {
       $.clock.after(RETRY_MS, () => attach($))
     }
     return started
+  })
+
+  // During a call, what the main conversation writes is spoken while it is being written.
+  on('turn.step', async function* ($, e, next) {
+    const answer = e.agentId === undefined && call ? call.answer : 0
+    if (!answer) return yield* next(e)
+    const stream = next({ ...e, effort: 'low' })
+    while (true) {
+      const { value, done } = await stream.next()
+      if (done) {
+        speak($, { answer })
+        return value
+      }
+      if (value.kind === 'text') speak($, { answer, text: value.text })
+      yield value
+    }
   })
 
   on('turn.complete', async ($, e, next) => {

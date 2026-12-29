@@ -1,9 +1,13 @@
 mod call;
 mod config;
+mod conversation;
 mod core;
+mod ear;
 mod imessage;
 mod process;
+mod recognizer;
 mod service;
+mod speaker;
 mod voice;
 
 use clap::{Parser, Subcommand};
@@ -49,9 +53,16 @@ enum Cmd {
     },
     /// Remove the background service, keep the history
     Uninstall,
-    /// Feasibility test of calls: look, ring, talk
+    /// Phone the owner. The agent's words are spoken, the owner's come back as events
+    Call {
+        /// What to say once the owner has picked up and spoken, or - to read it from standard input
+        opening: String,
+    },
+    /// Hang up
+    Hangup,
+    /// Speak during a call: one JSON object per line on standard input (used by the Claude Code mod)
     #[command(hide = true)]
-    CallTest { step: String, audio: Option<std::path::PathBuf> },
+    Speak,
     #[command(hide = true)]
     Service,
 }
@@ -85,7 +96,15 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
         Cmd::Seen { event } => service::ask(&Request::Seen { event }),
         Cmd::Install { chat_id } => show(service::install(chat_id)?),
         Cmd::Uninstall => show(service::uninstall()?),
-        Cmd::CallTest { step, audio } => call::test(&step, audio.as_deref()).map(|()| 0),
+        Cmd::Call { mut opening } => {
+            if opening == "-" {
+                opening.clear();
+                std::io::stdin().read_to_string(&mut opening)?;
+            }
+            service::ask(&Request::Call { opening })
+        }
+        Cmd::Hangup => service::ask(&Request::Hangup),
+        Cmd::Speak => service::speak(),
         Cmd::Service => service::run().map(|()| 0),
     }
 }

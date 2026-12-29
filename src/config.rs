@@ -20,6 +20,10 @@ pub struct Config {
     pub whisper_model: Option<PathBuf>,
     /// Spoken language, or "auto".
     pub language: Option<String>,
+    /// Voice of calls: a Mistral voice (key in the keychain, service "heyboss-mistral"), or a macOS one.
+    pub mistral_voice: Option<String>,
+    pub mistral_model: Option<String>,
+    pub mac_voice: Option<String>,
     /// Command shared by programs that load a local model: `<command> acquire|release heyboss`.
     pub model_lock: Option<Vec<String>>,
 }

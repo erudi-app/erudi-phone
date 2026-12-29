@@ -1,9 +1,12 @@
 //! The background service: the only process that touches Messages. Other commands talk to it over a socket.
 
 use crate::config::{self, Config};
-use crate::core::{Core, Host, Refused};
+use crate::core::{self, Core, Host, Refused};
 use crate::imessage::{Messages, Phone};
-use crate::process;
+use crate::conversation::{Conversation, FromAgent, Tools};
+use crate::recognizer::Recognizer;
+use crate::speaker::{Player, Voice};
+use crate::{call, process};
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -27,6 +30,9 @@ pub enum Request {
     Seen { event: i64 },
     Status,
     Close { topic: i64 },
+    Call { opening: String },
+    Hangup,
+    Speak,
     Reopen { topic: i64 },
 }
 
@@ -53,6 +59,73 @@ impl Host for Mac {
             let _ = process::run(Command::new("/usr/bin/open").args(["-g", "-j", "-a", "Messages"]), limit);
             std::thread::sleep(Duration::from_secs(8));
         }
+    }
+}
+
+struct LocalTools {
+    recognizer: Recognizer,
+    voice: Voice,
+}
+
+impl Tools for LocalTools {
+    fn recognize(&self, samples: &[f32]) -> Result<String> {
+        self.recognizer.recognize(samples)
+    }
+    fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {
+        self.voice.say(text, sound)
+    }
+}
+
+/// Phones the owner. Returns once they have answered; the conversation then goes on in the background.
+fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
+    if core.call().is_some() {
+        bail!("a call is already in progress");
+    }
+    if !core.may_send() {
+        bail!("sending is switched off: nobody was called");
+    }
+    let config = config::load()?;
+    let owner = config.owner.clone().context("the owner is unknown")?;
+    // Ready before it rings, so that the first answer is not kept waiting.
+    let tools = Arc::new(LocalTools { recognizer: Recognizer::start(&config)?, voice: Voice::new(&config)? });
+    let player = Arc::new(Player::default());
+    let line = call::Line::open(player.clone())?;
+    call::ring(&owner)?;
+    let c = core.clone();
+    let talk = Conversation::start(player, tools, opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
+    core.set_call(Some(talk.clone()));
+    core.say_live(json!({"call": "started"}));
+    let core = core.clone();
+    std::thread::spawn(move || {
+        let call::Line { heard, .. } = &line;
+        let over = Arc::new(AtomicBool::new(false));
+        let o = over.clone();
+        std::thread::spawn(move || {
+            while call::state() == call::State::Connected {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            o.store(true, Ordering::SeqCst);
+        });
+        talk.listen(heard, || over.load(Ordering::SeqCst));
+        core.set_call(None);
+        core.say_live(json!({"call": "ended"}));
+        let at = core::iso(Mac { gate: None }.now());
+        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "ended_at": at, "transcript": talk.transcript()})) {
+            eprintln!("end of call: {e:#}");
+        }
+    });
+    Ok(())
+}
+
+/// The agent's words, line by line, while they are being written.
+fn relay(core: &Core, lines: impl BufRead) {
+    for line in lines.lines().map_while(Result::ok) {
+        let (Ok(value), Some(talk)) = (serde_json::from_str::<Value>(&line), core.call()) else { continue };
+        let answer = value["answer"].as_u64().unwrap_or_default();
+        talk.from_agent(match value["text"].as_str() {
+            Some(text) => FromAgent::Text { answer, text: text.into() },
+            None => FromAgent::Done { answer },
+        });
     }
 }
 
@@ -148,7 +221,8 @@ fn serve(core: Arc<Core>, path: &Path) -> Result<()> {
 
 fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
     let mut line = String::new();
-    BufReader::new(stream.try_clone()?).take(1 << 20).read_line(&mut line)?;
+    let mut input = BufReader::new(stream.try_clone()?);
+    (&mut input).take(1 << 20).read_line(&mut line)?;
     if line.is_empty() {
         return Ok(());
     }
@@ -181,6 +255,15 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
             Ok(result) => result,
             Err(Refused(why, message)) => json!({"error": message, "code": why as i64}),
         },
+        Ok(Request::Speak) => {
+            relay(core, input);
+            return Ok(());
+        }
+        Ok(Request::Call { opening }) => done(place_call(core, opening), json!({"state": "answered"})),
+        Ok(Request::Hangup) => {
+            call::hang_up();
+            json!({"state": "hung up"})
+        }
         Ok(Request::Seen { event }) => done(core.seen(event), json!({"seen": event})),
         Ok(Request::Close { topic }) => done(core.set_topic(topic, "closed"), json!({"topic": topic, "state": "closed"})),
         Ok(Request::Reopen { topic }) => done(core.set_topic(topic, "waiting"), json!({"topic": topic, "state": "waiting"})),
@@ -225,6 +308,14 @@ fn ask_at(path: &Path, request: &Request, stdout: &mut impl Write) -> Result<i32
         }
         (_, None) => bail!("the service stopped before answering"),
     })
+}
+
+/// Passes standard input on to the service, for the length of the session.
+pub fn speak() -> Result<i32> {
+    let mut stream = UnixStream::connect(config::socket_path()).context("the heyboss service is not running")?;
+    writeln!(stream, "{}", serde_json::to_string(&Request::Speak)?)?;
+    std::io::copy(&mut std::io::stdin().lock(), &mut stream)?;
+    Ok(0)
 }
 
 /// A listener must not survive the session that started it, or it would keep its place.

@@ -1,12 +1,13 @@
 //! Topics, reminders and events: everything that does not depend on macOS.
 
+use crate::conversation::Conversation;
 use crate::imessage::{Delivery, Message, Phone, SendError};
 use anyhow::{Result, anyhow};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub const REMIND_EVERY: f64 = 3600.0;
@@ -97,6 +98,9 @@ pub struct Core {
     reminder: String,
     receiving: AtomicBool,
     listening: AtomicBool,
+    /// What happens during a call goes straight to the listener and is not kept.
+    live: Mutex<Vec<Value>>,
+    call: Mutex<Option<Arc<Conversation>>>,
 }
 
 fn topic(r: &Row) -> rusqlite::Result<Topic> {
@@ -167,7 +171,7 @@ impl Core {
         // Whatever was leaving when the program stopped has an unknown outcome.
         db.execute("UPDATE sends SET state='uncertain' WHERE state='sending'", [])?;
         Ok(Self { db: Mutex::new(db), changed: Condvar::new(), sending: Mutex::new(()), phone, host, sender, account, reminder,
-            receiving: AtomicBool::new(true), listening: AtomicBool::new(false) })
+            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), live: Mutex::default(), call: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -513,6 +517,15 @@ impl Core {
         let result = (|| -> Result<()> {
             let mut db = self.db();
             while !stop() {
+                let live = std::mem::take(&mut *self.live.lock().unwrap());
+                if !live.is_empty() {
+                    drop(db);
+                    if live.iter().any(|v| !emit(v)) {
+                        return Ok(());
+                    }
+                    db = self.db();
+                    continue;
+                }
                 let events: Vec<Value> = unseen(&db)?.into_iter().filter(|e| e["event"].as_i64() > Some(last)).collect();
                 if events.is_empty() {
                     db = self.changed.wait_timeout(db, Duration::from_secs(60)).unwrap_or_else(|e| e.into_inner()).0;
@@ -531,6 +544,23 @@ impl Core {
         })();
         self.listening.store(false, Ordering::SeqCst);
         result
+    }
+
+    pub fn say_live(&self, value: Value) {
+        self.live.lock().unwrap().push(value);
+        self.wake();
+    }
+
+    pub fn call(&self) -> Option<Arc<Conversation>> {
+        self.call.lock().unwrap().clone()
+    }
+
+    pub fn set_call(&self, call: Option<Arc<Conversation>>) {
+        *self.call.lock().unwrap() = call;
+    }
+
+    pub fn may_send(&self) -> bool {
+        self.host.may_send()
     }
 
     /// Wakes the listener so that it looks at its `stop` condition.
@@ -647,6 +677,7 @@ impl Core {
             "may_send": may_send,
             "waiting": list("waiting")?,
             "answered": list("answered")?,
+            "in_call": self.call().is_some(),
             "unseen_events": unseen(&db)?.len(),
             "voices_to_transcribe": db.query_row("SELECT count(*) FROM voices WHERE state='waiting'", [], |r| r.get::<_, i64>(0))?,
             "last_send": last.map(|s| json!({"text": s.text, "state": s.state, "error": s.error, "sent_at": iso(s.at)})),
