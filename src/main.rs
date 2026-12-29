@@ -7,6 +7,7 @@ mod imessage;
 mod process;
 mod live;
 mod tools;
+mod pitch;
 mod recognizer;
 mod service;
 mod speaker;

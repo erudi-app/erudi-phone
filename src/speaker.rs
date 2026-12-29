@@ -1,6 +1,6 @@
 //! What the agent says: text cut into sentences, turned into sound, played, and cut short when interrupted.
 
-use crate::{config::Config, process};
+use crate::{config::Config, pitch::Pitch, process};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use std::collections::VecDeque;
@@ -76,7 +76,7 @@ pub fn mistral_key() -> Result<String> {
 pub enum Voice {
     /// The voice built into macOS: free, plain, always there.
     Mac { name: String },
-    Mistral { key: String, voice: String, model: String },
+    Mistral { key: String, voice: String, model: String, expressiveness: Option<f64>, pitch: f64 },
 }
 
 impl Voice {
@@ -85,7 +85,7 @@ impl Voice {
             return Ok(Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) });
         };
         let model = config.mistral_model.clone().unwrap_or_else(|| "voxtral-mini-tts-3-1".into());
-        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model })
+        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model, expressiveness: config.mistral_expressiveness, pitch: config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.0) })
     }
 
     /// Calls `sound` with 48 kHz samples as soon as they exist, until it returns false.
@@ -99,8 +99,11 @@ impl Voice {
                 done?;
                 sound(samples?.into_iter().map(|s| s as f32 / 32_768.0).collect());
             }
-            Voice::Mistral { key, voice, model } => {
-                let body = serde_json::json!({"model": model, "voice_id": voice, "input": text, "response_format": "pcm", "stream": true});
+            Voice::Mistral { key, voice, model, expressiveness, pitch } => {
+                let mut body = serde_json::json!({"model": model, "voice_id": voice, "input": text, "response_format": "pcm", "stream": true});
+                if let Some(value) = expressiveness {
+                    body["expressiveness"] = (*value).into();
+                }
                 let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).build().into();
                 let mut answer = agent.post("https://api.mistral.ai/v1/audio/speech").header("Authorization", format!("Bearer {key}"))
                     .header("Content-Type", "application/json").send(body.to_string())?;
@@ -109,16 +112,18 @@ impl Voice {
                     bail!("Mistral answered {}: {}", answer.status(), why.chars().take(300).collect::<String>());
                 }
                 let mut decoder = Pcm24::default();
+                let mut deeper = Pitch::new(*pitch);
                 for line in BufReader::new(answer.into_body().into_reader()).lines() {
                     let line = line?;
                     let Some(data) = line.strip_prefix("data:") else { continue };
                     let Ok(event) = serde_json::from_str::<serde_json::Value>(data.trim()) else { continue };
                     if let Some(audio) = event["audio_data"].as_str()
-                        && !sound(decoder.decode(&base64::engine::general_purpose::STANDARD.decode(audio)?))
+                        && !sound(deeper.push(&decoder.decode(&base64::engine::general_purpose::STANDARD.decode(audio)?)))
                     {
-                        break;
+                        return Ok(());
                     }
                 }
+                sound(deeper.finish());
             }
         }
         Ok(())
@@ -256,6 +261,36 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Real service: cargo test real_voice -- --ignored --nocapture. Writes /tmp/heyboss-voice.wav.
+    #[test]
+    #[ignore]
+    fn real_voice() {
+        let mut config = crate::config::load().unwrap();
+        for (expressiveness, pitch) in [(None, None), (Some(2.5), None), (Some(2.5), Some(0.93))] {
+            (config.mistral_expressiveness, config.voice_pitch) = (expressiveness, pitch);
+            let voice = Voice::new(&config).unwrap();
+            let mut firsts = Vec::new();
+            let mut all = Vec::new();
+            for _ in 0..6 {
+                let (start, mut first) = (std::time::Instant::now(), None);
+                all.clear();
+                voice.say("Salut, c'est la voix que tu as choisie, un peu plus grave. Alors, tu en penses quoi ?", |s| {
+                    if !s.is_empty() {
+                        first.get_or_insert_with(|| start.elapsed().as_millis());
+                    }
+                    all.extend(s);
+                    true
+                }).unwrap();
+                firsts.push(first.unwrap());
+            }
+            firsts.sort();
+            println!("expressive {expressiveness:?}, pitch {pitch:?}: first sound {firsts:?} ms, {:.1} s", all.len() as f32 / 48_000.0);
+            let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            let mut wav = hound::WavWriter::create("/tmp/heyboss-voice.wav", spec).unwrap();
+            all.iter().for_each(|s| wav.write_sample((s.clamp(-1.0, 1.0) * 32_767.0) as i16).unwrap());
+        }
+    }
 
     fn cut(pieces: &[&str]) -> Vec<String> {
         let mut s = Sentences::default();

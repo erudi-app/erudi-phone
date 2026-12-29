@@ -29,6 +29,10 @@ pub struct Config {
     /// Voice of calls: a Mistral voice (key in the keychain, service "heyboss-mistral"), or a macOS one.
     pub mistral_voice: Option<String>,
     pub mistral_model: Option<String>,
+    /// How expressive the Mistral voice is, from 1 to 4.
+    pub mistral_expressiveness: Option<f64>,
+    /// Below 1, the voice is deeper: 0.93 is slightly so.
+    pub voice_pitch: Option<f64>,
     pub mac_voice: Option<String>,
     /// Command shared by programs that load a local model: `<command> acquire|release heyboss`.
     pub model_lock: Option<Vec<String>>,
