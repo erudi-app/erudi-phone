@@ -155,11 +155,11 @@ fn state_of<T: AsRef<str>>(banner: &[T]) -> State {
     }
 }
 
-/// Who the banner names: everything before ", FaceTime". "Maybe: Owner", or a group with the owner in it, is somebody else.
+/// Who the banner names: everything before ", FaceTime audio". A video call would turn the camera on, so it does not count. "Maybe: Owner", or a group with the owner in it, is somebody else.
 fn is_from<T: AsRef<str>>(banner: &[T], owner: &str) -> bool {
     let owner = plain(owner);
     let owner = owner.trim();
-    !owner.is_empty() && banner.iter().flat_map(|t| t.as_ref().split(" | ")).filter_map(|part| part.split_once(", FaceTime")).any(|(who, _)| who.trim() == owner)
+    !owner.is_empty() && banner.iter().flat_map(|t| t.as_ref().split(" | ")).filter_map(|part| part.strip_suffix(", FaceTime audio").or(part.strip_suffix(", FaceTime Audio"))).any(|who| who.trim() == owner)
 }
 
 type Banner = Vec<(String, Element)>;
@@ -368,16 +368,17 @@ mod tests {
         assert_eq!(state(&["Owner, FaceTime audio", "14:32", "End of the week"]), State::Idle, "a missed call is not a call");
     }
 
-    /// Layout supposed from the outgoing banner, to be confirmed by a real call.
+    /// Layout seen on macOS 26.5 in French.
     #[test]
     fn picks_up_only_for_the_owner() {
-        let from = |who: &str| banner(&[&format!("AXGenericElement | {who}, FaceTime\u{a0}audio"), "AXButton | Accepter", "AXButton | Refuser"]);
+        let from = |who: &str| banner(&[&format!("AXGenericElement | {who}, FaceTime\u{a0}audio"), "AXButton | Messagerie en direct", "AXButton | Refuser avec un message", "AXButton | Refuser", "AXButton | Répondre"]);
         assert_eq!(state_of(&from("Owner")), State::Incoming);
         assert!(is_from(&from("\u{202a}Owner\u{202c}"), "Owner"));
         for other in ["Peut-être : Owner", "Owner et 2 autres", "Owner, Bob", "Bob, Owner", "Someone", "Owner Junior", ""] {
             assert!(!is_from(&from(other), "Owner"), "{other}");
         }
         assert!(!is_from(&from("Owner"), "") && !is_from(&from(""), " "), "no name, no call");
+        assert!(!is_from(&["AXGenericElement | Owner, FaceTime vidéo"], "Owner"), "the camera stays off");
         assert_eq!(state(&["AXButton | Accepter", "Refuser les réunions"]), State::Idle);
     }
 
