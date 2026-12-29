@@ -87,7 +87,7 @@ impl Conversation {
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<u64>();
         let turn = Turn { asked: 0, done: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
-        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening)), clock: Mutex::default(), tell });
+        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
             for round in rx {
@@ -214,7 +214,8 @@ impl Conversation {
     fn turn_over(&self, text: &str) {
         self.tools.next_turn();
         if self.turn.lock().unwrap().held.is_none() {
-            if wants_silence(text) {
+            // Quick words, but real ones: "I have a question".
+            if wants_silence(text) || text.split_whitespace().count() > 2 {
                 self.interrupted();
             } else if !text.trim().is_empty() {
                 self.log.lock().unwrap().push(json!({"owner": text.trim(), "while_listening": true}));
@@ -573,11 +574,30 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert!(c.talk.player.busy());
         assert_eq!(c.told.lock().unwrap().len(), 1);
+        c.sound(300, 0.004);
+        c.sound(1000, 0.0);
         *c.tools.0.lock().unwrap() = vec!["Stop !"]; // as short, but this one matters
         c.sound(300, 0.004);
         c.sound(1000, 0.0);
         assert_eq!(c.told(2)["said"], "Stop !");
         assert!(!c.talk.player.busy());
+    }
+
+    #[test]
+    fn a_quick_sentence_is_never_lost() {
+        let c = call("Hi.");
+        asked(&c); // the agent is thinking
+        *c.tools.0.lock().unwrap() = vec!["J'ai une question."];
+        c.sound(300, 0.004);
+        c.sound(1000, 0.0);
+        assert!(c.told(2)["said"].as_str().unwrap().ends_with("J'ai une question."));
+    }
+
+    #[test]
+    fn without_an_opening_the_first_words_go_to_the_agent() {
+        let c = call("");
+        c.owner("Allô ?");
+        assert_eq!((c.told(1)["said"].as_str(), c.told(1).get("opening_not_said")), (Some("Allô ?"), None));
     }
 
     #[test]

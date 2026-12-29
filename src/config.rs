@@ -12,6 +12,8 @@ pub struct Config {
     /// The owner's address and ours in that conversation. Recorded at the first start, then never guessed again.
     pub owner: Option<String>,
     pub account: Option<String>,
+    /// How FaceTime names the owner when they call: only a call showing exactly this is picked up.
+    pub answer_calls_from: Option<String>,
     /// First line of a reminder.
     pub reminder: Option<String>,
     /// Command run before anything is sent. Nothing leaves when it fails or prints OFF.
@@ -33,6 +35,8 @@ pub struct Config {
     pub mistral_expressiveness: Option<f64>,
     /// Below 1, the voice is deeper: 0.93 is slightly so.
     pub voice_pitch: Option<f64>,
+    /// 1.5 is half as fast again.
+    pub voice_speed: Option<f64>,
     pub mac_voice: Option<String>,
     /// Command shared by programs that load a local model: `<command> acquire|release heyboss`.
     pub model_lock: Option<Vec<String>>,

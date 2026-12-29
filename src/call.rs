@@ -10,7 +10,7 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::process::Command;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const TO_CALL: &str = "BlackHole 2ch"; // what FaceTime uses as its microphone
@@ -240,6 +240,69 @@ pub fn ring(owner: &str) -> Result<()> {
     }
 }
 
+const ACCEPT: [&str; 4] = ["Accepter", "Répondre", "Accept", "Answer"];
+const DECLINE: [&str; 2] = ["Refuser", "Decline"];
+
+/// Texts shown by an incoming FaceTime call, or nothing when there is none.
+fn incoming(texts: &[String]) -> bool {
+    let button = |names: &[&str]| texts.iter().any(|t| t.starts_with("AXButton") && t.split(" | ").any(|part| names.contains(&part.trim())));
+    button(&ACCEPT) && button(&DECLINE)
+}
+
+/// The name must be a whole text of its own: "Maybe: Owner", or a group with the owner in it, is somebody else.
+fn is_from(texts: &[String], owner: &str) -> bool {
+    let owner = plain(owner);
+    texts.iter().flat_map(|t| t.split(" | ").flat_map(|part| part.split(", "))).any(|part| part.trim() == owner.trim())
+}
+
+/// Waits for an incoming call, and says whether it is from the owner. Looks at nothing but whether a banner is there most of the time.
+pub fn wait_for_owner(owner: Option<&str>) -> bool {
+    let mut reported = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(700));
+        if !banner() {
+            reported = false;
+            continue;
+        }
+        let texts = call_texts();
+        if !incoming(&texts) {
+            continue;
+        }
+        if owner.is_some_and(|o| is_from(&texts, o)) {
+            return true;
+        }
+        if !std::mem::replace(&mut reported, true) {
+            eprintln!("incoming call not picked up, the banner says: {texts:?}");
+        }
+    }
+}
+
+fn banner() -> bool {
+    static PID: Mutex<Option<i32>> = Mutex::new(None);
+    let mut pid = PID.lock().unwrap();
+    if !pid.is_some_and(|p| unsafe { libc::kill(p, 0) } == 0) {
+        *pid = process::run(Command::new("/usr/bin/pgrep").args(["-x", "NotificationCenter"]), Duration::from_secs(5)).ok()
+            .and_then(|o| o.out.lines().next().and_then(|l| l.trim().parse().ok()));
+    }
+    let Some(pid) = *pid else { return false };
+    let root = Element(unsafe { AXUIElementCreateApplication(pid) });
+    unsafe { AXUIElementSetMessagingTimeout(root.0, 0.5) };
+    !root.children().is_empty()
+}
+
+/// Picks up. The caller has been checked by `wait_for_owner`; checked again, the banner may have changed.
+pub fn pick_up(owner: &str) -> Result<()> {
+    let texts = call_texts();
+    if !incoming(&texts) || !is_from(&texts, owner) {
+        bail!("the call is gone");
+    }
+    if !ACCEPT.iter().any(|label| press(label)) {
+        bail!("the call could not be picked up");
+    }
+    wait_for(&[State::Connected], 15).context("the call did not connect")?;
+    Ok(())
+}
+
 pub fn state() -> State {
     state_of(&call_texts())
 }
@@ -266,6 +329,17 @@ mod tests {
         assert_eq!(state(&["\u{202a}Owner\u{202c}, FaceTime\u{a0}audio…", "AXButton | Raccrocher"]), State::Ringing);
         assert_eq!(state(&["\u{202a}Owner\u{202c}, FaceTime\u{a0}audio\u{a0}- , 0:00", "AXButton | Raccrocher"]), State::Connected);
         assert_eq!(state(&["_NS:15 | FaceTime audio\u{202f}1:02:03"]), State::Connected);
+    }
+
+    /// Layout supposed from the outgoing banner, to be confirmed by a real call.
+    #[test]
+    fn picks_up_only_for_the_owner() {
+        let banner = |who: &str| [format!("AXGroup | {who}, FaceTime\u{a0}audio"), "AXButton | Accepter".into(), "AXButton | Refuser".into()].map(|t| plain(&t)).to_vec();
+        assert!(incoming(&banner("Owner")) && is_from(&banner("\u{202a}Owner\u{202c}"), "Owner"));
+        for other in ["Peut-être : Owner", "Owner et 2 autres", "Someone", "Owner Junior"] {
+            assert!(!is_from(&banner(other), "Owner"), "{other}");
+        }
+        assert!(!incoming(&["AXButton | Raccrocher".into(), "Accepter les réunions".into()]));
     }
 
     #[test]

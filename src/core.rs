@@ -98,6 +98,7 @@ pub struct Core {
     reminder: String,
     receiving: AtomicBool,
     listening: AtomicBool,
+    calling: AtomicBool,
     /// What happens during a call goes straight to the listener and is not kept.
     live: Mutex<Vec<Value>>,
     call: Mutex<Option<Arc<Conversation>>>,
@@ -171,7 +172,7 @@ impl Core {
         // Whatever was leaving when the program stopped has an unknown outcome.
         db.execute("UPDATE sends SET state='uncertain' WHERE state='sending'", [])?;
         Ok(Self { db: Mutex::new(db), changed: Condvar::new(), sending: Mutex::new(()), phone, host, sender, account, reminder,
-            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), live: Mutex::default(), call: Mutex::default() })
+            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), live: Mutex::default(), call: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -555,8 +556,18 @@ impl Core {
         self.call.lock().unwrap().clone()
     }
 
+    /// False when there is already one. Ends with `set_call(None)`.
+    pub fn begin_call(&self) -> bool {
+        !self.calling.swap(true, Ordering::SeqCst)
+    }
+
     pub fn set_call(&self, call: Option<Arc<Conversation>>) {
+        self.calling.store(call.is_some(), Ordering::SeqCst);
         *self.call.lock().unwrap() = call;
+    }
+
+    pub fn has_listener(&self) -> bool {
+        self.listening.load(Ordering::SeqCst)
     }
 
     pub fn may_send(&self) -> bool {

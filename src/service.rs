@@ -64,24 +64,52 @@ impl Host for Mac {
 
 /// Phones the owner. Returns once they have answered; the conversation then goes on in the background.
 fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
-    if core.call().is_some() {
-        bail!("a call is already in progress");
-    }
     if !core.may_send() {
         bail!("sending is switched off: nobody was called");
     }
     let config = config::load()?;
     let owner = config.owner.clone().context("the owner is unknown")?;
-    // Ready before it rings, so that the first answer is not kept waiting.
-    let tools = Arc::new(CallTools::new(&config)?);
-    let player = Arc::new(Player::default());
-    let line = call::Line::open(player.clone())?;
-    call::ring(&owner)?;
+    converse(core, &config, opening, "agent", || call::ring(&owner))
+}
+
+/// Picks up when the owner calls. They chose to call, so this works even when sending is switched off.
+fn answer_calls(core: &Arc<Core>) {
+    loop {
+        let owner = config::load().ok().and_then(|c| c.answer_calls_from);
+        if !call::wait_for_owner(owner.as_deref()) {
+            continue;
+        }
+        let Some(owner) = owner else { continue };
+        if !core.has_listener() {
+            eprintln!("the owner is calling, but no agent is listening");
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        }
+        if let Err(e) = config::load().and_then(|config| converse(core, &config, String::new(), "owner", || call::pick_up(&owner))) {
+            eprintln!("answering: {e:#}");
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+}
+
+/// Everything is ready before `connect`, so that the first words are not kept waiting.
+fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connect: impl FnOnce() -> Result<()>) -> Result<()> {
+    if !core.begin_call() {
+        bail!("a call is already in progress");
+    }
+    let begin = || {
+        let tools = Arc::new(CallTools::new(config)?);
+        let player = Arc::new(Player::default());
+        let line = call::Line::open(player.clone())?;
+        connect()?;
+        Ok((tools, player, line))
+    };
+    let (tools, player, line) = begin().inspect_err(|_: &anyhow::Error| core.set_call(None))?;
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
-    core.say_live(json!({"call": "started"}));
-    let core = core.clone();
+    core.say_live(json!({"call": "started", "by": by}));
+    let (core, by) = (core.clone(), by.to_string());
     std::thread::spawn(move || {
         let call::Line { heard, .. } = &line;
         let over = Arc::new(AtomicBool::new(false));
@@ -96,7 +124,7 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
         core.set_call(None);
         core.say_live(json!({"call": "ended"}));
         let at = core::iso(Mac { gate: None }.now());
-        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "ended_at": at, "cost_usd": tools.cost(), "transcript": talk.transcript()})) {
+        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "called_by": by, "ended_at": at, "cost_usd": tools.cost(), "transcript": talk.transcript()})) {
             eprintln!("end of call: {e:#}");
         }
     });
@@ -148,6 +176,8 @@ pub fn run() -> Result<()> {
 
     let c = core.clone();
     std::thread::spawn(move || watch(&c));
+    let c = core.clone();
+    std::thread::spawn(move || answer_calls(&c));
     let c = core.clone();
     std::thread::spawn(move || loop {
         if let Err(e) = c.remind() {

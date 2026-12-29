@@ -1,4 +1,4 @@
-//! Makes a voice deeper without slowing it down, piece by piece as the sound arrives.
+//! Makes a voice deeper or faster, one without the other, piece by piece as the sound arrives.
 //! Overlapping slices are first put closer together (the voice gets faster), then everything is played slower.
 
 const SLICE: usize = 1440; // 30 ms at 48 kHz
@@ -8,6 +8,7 @@ const SEARCH: usize = 384;
 
 pub struct Pitch {
     factor: f64,
+    speed: f64,
     input: Vec<f32>,
     /// Where the next slice should start in `input`.
     next: f64,
@@ -21,12 +22,12 @@ pub struct Pitch {
 
 impl Pitch {
     /// 1.0 changes nothing, 0.93 is slightly deeper.
-    pub fn new(factor: f64) -> Self {
-        Self { factor, input: Vec::new(), next: 0.0, tail: Vec::new(), follow: 0, fast: Vec::new(), at: 0.0 }
+    pub fn new(factor: f64, speed: f64) -> Self {
+        Self { factor, speed, input: Vec::new(), next: 0.0, tail: Vec::new(), follow: 0, fast: Vec::new(), at: 0.0 }
     }
 
     pub fn push(&mut self, samples: &[f32]) -> Vec<f32> {
-        if self.factor == 1.0 {
+        if self.factor == 1.0 && self.speed == 1.0 {
             return samples.to_vec();
         }
         self.input.extend(samples);
@@ -43,7 +44,7 @@ impl Pitch {
 
     /// What is still held back, at the end of a sentence.
     pub fn finish(&mut self) -> Vec<f32> {
-        if self.factor == 1.0 {
+        if self.factor == 1.0 && self.speed == 1.0 {
             return Vec::new();
         }
         let mut out = self.push(&vec![0.0; SEARCH + SLICE + HOP]);
@@ -78,7 +79,7 @@ impl Pitch {
         }
         self.tail = slice[HOP..].to_vec();
         self.follow = start + HOP;
-        self.next += HOP as f64 / self.factor;
+        self.next += HOP as f64 * self.speed / self.factor;
     }
 
     fn slower(&mut self) -> Vec<f32> {
@@ -106,7 +107,7 @@ mod tests {
     #[test]
     fn deeper_but_not_slower() {
         let voice: Vec<f32> = (0..96_000).map(|i| (i as f32 / 48_000.0 * 200.0 * std::f32::consts::TAU).sin() * 0.5).collect();
-        let mut pitch = Pitch::new(0.93);
+        let mut pitch = Pitch::new(0.93, 1.0);
         let mut out: Vec<f32> = voice.chunks(777).flat_map(|c| pitch.push(c)).collect();
         out.extend(pitch.finish());
         assert!((96_000..99_500).contains(&out.len()), "same length, plus a short silence: {}", out.len());
@@ -117,9 +118,20 @@ mod tests {
     }
 
     #[test]
+    fn faster_but_not_higher() {
+        let voice: Vec<f32> = (0..144_000).map(|i| (i as f32 / 48_000.0 * 200.0 * std::f32::consts::TAU).sin() * 0.5).collect();
+        let mut pitch = Pitch::new(1.0, 1.5);
+        let mut out: Vec<f32> = voice.chunks(777).flat_map(|c| pitch.push(c)).collect();
+        out.extend(pitch.finish());
+        assert!((95_000..99_500).contains(&out.len()), "{}", out.len());
+        let hertz = crossings(&out[24_000..72_000]);
+        assert!((197..=203).contains(&hertz), "{hertz} Hz instead of 200");
+    }
+
+    #[test]
     fn starts_quickly_and_can_be_off() {
-        let mut pitch = Pitch::new(0.93);
+        let mut pitch = Pitch::new(0.93, 1.0);
         assert!(!pitch.push(&vec![0.1; 48 * 50]).is_empty(), "50 ms of sound are enough to begin");
-        assert_eq!(Pitch::new(1.0).push(&[0.1, 0.2]), [0.1, 0.2]);
+        assert_eq!(Pitch::new(1.0, 1.0).push(&[0.1, 0.2]), [0.1, 0.2]);
     }
 }

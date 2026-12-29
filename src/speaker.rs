@@ -76,7 +76,7 @@ pub fn mistral_key() -> Result<String> {
 pub enum Voice {
     /// The voice built into macOS: free, plain, always there.
     Mac { name: String },
-    Mistral { key: String, voice: String, model: String, expressiveness: Option<f64>, pitch: f64 },
+    Mistral { key: String, voice: String, model: String, expressiveness: Option<f64>, pitch: f64, speed: f64 },
 }
 
 impl Voice {
@@ -85,7 +85,7 @@ impl Voice {
             return Ok(Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) });
         };
         let model = config.mistral_model.clone().unwrap_or_else(|| "voxtral-mini-tts-3-1".into());
-        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model, expressiveness: config.mistral_expressiveness, pitch: config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.0) })
+        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model, expressiveness: config.mistral_expressiveness, pitch: config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.5), speed: config.voice_speed.unwrap_or(1.0).clamp(0.5, 2.0) })
     }
 
     /// Calls `sound` with 48 kHz samples as soon as they exist, until it returns false.
@@ -99,7 +99,7 @@ impl Voice {
                 done?;
                 sound(samples?.into_iter().map(|s| s as f32 / 32_768.0).collect());
             }
-            Voice::Mistral { key, voice, model, expressiveness, pitch } => {
+            Voice::Mistral { key, voice, model, expressiveness, pitch, speed } => {
                 let mut body = serde_json::json!({"model": model, "voice_id": voice, "input": text, "response_format": "pcm", "stream": true});
                 if let Some(value) = expressiveness {
                     body["expressiveness"] = (*value).into();
@@ -112,7 +112,7 @@ impl Voice {
                     bail!("Mistral answered {}: {}", answer.status(), why.chars().take(300).collect::<String>());
                 }
                 let mut decoder = Pcm24::default();
-                let mut deeper = Pitch::new(*pitch);
+                let mut deeper = Pitch::new(*pitch, *speed);
                 for line in BufReader::new(answer.into_body().into_reader()).lines() {
                     let line = line?;
                     let Some(data) = line.strip_prefix("data:") else { continue };
@@ -267,8 +267,8 @@ mod tests {
     #[ignore]
     fn real_voice() {
         let mut config = crate::config::load().unwrap();
-        for (expressiveness, pitch) in [(None, None), (Some(2.5), None), (Some(2.5), Some(0.93))] {
-            (config.mistral_expressiveness, config.voice_pitch) = (expressiveness, pitch);
+        for (expressiveness, pitch, speed) in [(None, None, None), (config.mistral_expressiveness, config.voice_pitch, config.voice_speed)] {
+            (config.mistral_expressiveness, config.voice_pitch, config.voice_speed) = (expressiveness, pitch, speed);
             let voice = Voice::new(&config).unwrap();
             let mut firsts = Vec::new();
             let mut all = Vec::new();
@@ -285,7 +285,7 @@ mod tests {
                 firsts.push(first.unwrap());
             }
             firsts.sort();
-            println!("expressive {expressiveness:?}, pitch {pitch:?}: first sound {firsts:?} ms, {:.1} s", all.len() as f32 / 48_000.0);
+            println!("expressive {expressiveness:?}, pitch {pitch:?}, speed {speed:?}: first sound {firsts:?} ms, {:.1} s", all.len() as f32 / 48_000.0);
             let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
             let mut wav = hound::WavWriter::create("/tmp/heyboss-voice.wav", spec).unwrap();
             all.iter().for_each(|s| wav.write_sample((s.clamp(-1.0, 1.0) * 32_767.0) as i16).unwrap());

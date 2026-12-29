@@ -14,7 +14,7 @@ let target = ''
 let turn: string | null = null
 
 /** A phone call in progress. `answer` numbers the owner's last words: every reply carries it. */
-let call: { answer: number; speaker: ChildToken | null } | null = null
+let call: { answer: number; speaker: ChildToken | null; turns: number; byOwner: boolean } | null = null
 
 function prompt(line: string): Entry {
   const event = JSON.parse(line)
@@ -26,15 +26,19 @@ function prompt(line: string): Entry {
 
 type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; opening_not_said?: string }
 
-function spoken(words: Words): string {
+/** The rules come with the first words, then now and then: a long call must not bury them. */
+const RULES_EVERY = 8
+
+function spoken(words: Words, turn: number, byOwner: boolean): string {
   const notes = []
+  if (turn === 0 && byOwner) notes.push('They are the one calling: greet them in a few words and listen to what they want.')
   if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
   if (words.continued) notes.push('You answered before they had finished, and they did not hear you. These are their whole words, put back together: they replace the beginning you already have.')
   if (words.opening_not_said) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,
-    'Everything you write now is read aloud as you write it. Answer at once, in the language they speak, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with little thinking and no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
+    turn % RULES_EVERY !== 0 ? 'Read aloud as you write it: short, spoken, at once.' : 'Everything you write now is read aloud as you write it. Answer at once, in the language they speak, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with little thinking and no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
   ].join('\n')
 }
 
@@ -42,14 +46,14 @@ async function live($: EngineInterface, line: string): Promise<void> {
   const event = JSON.parse(line)
   if (event.call === 'started') {
     const home = await $.env.get('HOME')
-    call = { answer: 0, speaker: null }
+    call = { answer: 0, speaker: null, turns: 0, byOwner: event.by === 'owner' }
     call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/heyboss`, 'speak'] })).token
   } else if (event.call === 'said' && call) {
     // Set before submitting: the next model request is the one that reads these words.
     call.answer = event.words.answer
     // Like Ctrl+Enter: what the owner says must not wait for a long tool to finish.
     if (turn !== null) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
-    const result = await $.prompt.submit({ text: spoken(event.words), wait: false })
+    const result = await $.prompt.submit({ text: spoken(event.words, call.turns++, call.byOwner), wait: false })
     if (result.drop !== undefined) $.ui.log(`words of the call not delivered: ${result.drop}`)
   } else if (event.call === 'ended' && call) {
     const { speaker } = call
