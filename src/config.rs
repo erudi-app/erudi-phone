@@ -20,6 +20,10 @@ pub struct Config {
     pub whisper_model: Option<PathBuf>,
     /// Spoken language, or "auto".
     pub language: Option<String>,
+    /// Mistral model that listens during calls. Without it, Whisper does, on this Mac.
+    pub mistral_ear: Option<String>,
+    /// Names and words to recognise.
+    pub vocabulary: Vec<String>,
     /// Voice of calls: a Mistral voice (key in the keychain, service "heyboss-mistral"), or a macOS one.
     pub mistral_voice: Option<String>,
     pub mistral_model: Option<String>,

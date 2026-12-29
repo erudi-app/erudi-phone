@@ -6,7 +6,6 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, mpsc};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// Said when the agent has been silent for that long. It is asked to announce its own searches: this is the safety net.
@@ -21,7 +20,11 @@ fn only_listening(text: &str) -> bool {
 
 /// Speech to text, and text to sound. Tests replace them.
 pub trait Tools: Send + Sync {
-    fn recognize(&self, samples: &[f32]) -> Result<String>;
+    /// Sound of the owner's turn, as it comes.
+    fn hear(&self, _samples: &[f32]) {}
+    /// Text of the turn so far, given whole.
+    fn recognize(&self, turn: &[f32]) -> Result<String>;
+    fn next_turn(&self) {}
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()>;
 }
 
@@ -58,7 +61,6 @@ pub struct Conversation {
     log: Mutex<Vec<Value>>,
     opening: Mutex<Option<String>>,
     clock: Mutex<Option<Instant>>,
-    characters: AtomicUsize,
     tell: Box<dyn Fn(Value) + Send + Sync>,
 }
 
@@ -67,7 +69,7 @@ impl Conversation {
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<u64>();
         let turn = Turn { asked: 0, done: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, sentences: Sentences::default(), held: None };
-        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening)), clock: Mutex::default(), characters: AtomicUsize::new(0), tell });
+        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening)), clock: Mutex::default(), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
             for round in rx {
@@ -88,7 +90,6 @@ impl Conversation {
             self.player.announce(&text); // under the lock: an interruption cannot slip in between
             text
         };
-        self.characters.fetch_add(text.chars().count(), Ordering::Relaxed);
         let mut first = true;
         if let Err(e) = self.tools.say(&text, &mut |sound| {
             if std::mem::take(&mut first) {
@@ -152,6 +153,7 @@ impl Conversation {
             for event in ear.hear(&samples) {
                 match event {
                     Heard::Start => self.interrupted(),
+                    Heard::Speech(sound) => self.tools.hear(&sound),
                     // Transcribed during the pause: when it turns out to be the end, the text is already there.
                     Heard::Pause(speech) => {
                         let tools = self.tools.clone();
@@ -162,6 +164,7 @@ impl Conversation {
                     }
                     Heard::End => {
                         let text = ready.take().and_then(|r| r.join().ok()).unwrap_or_default();
+                        self.tools.next_turn();
                         self.owner_said(&text);
                     }
                 }
@@ -254,11 +257,6 @@ impl Conversation {
             }
         }
         true
-    }
-
-    /// Characters given to the voice since the call began: this is what is billed.
-    pub fn characters(&self) -> usize {
-        self.characters.load(Ordering::Relaxed)
     }
 
     fn keep_said(&self) {

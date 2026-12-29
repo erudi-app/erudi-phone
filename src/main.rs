@@ -5,6 +5,8 @@ mod core;
 mod ear;
 mod imessage;
 mod process;
+mod live;
+mod tools;
 mod recognizer;
 mod service;
 mod speaker;

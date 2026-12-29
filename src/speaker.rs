@@ -64,6 +64,14 @@ fn plain(text: &str) -> String {
     out.replace(['*', '`', '[', ']', '#', '|', '_'], "").trim().to_string()
 }
 
+pub fn mistral_key() -> Result<String> {
+    let found = process::run(Command::new("/usr/bin/security").args(["find-generic-password", "-s", "heyboss-mistral", "-w"]), Duration::from_secs(10))?;
+    if !found.ok {
+        bail!("the Mistral key is not in the keychain (service heyboss-mistral)");
+    }
+    Ok(found.out.trim().into())
+}
+
 pub enum Voice {
     /// The voice built into macOS: free, plain, always there.
     Mac { name: String },
@@ -75,12 +83,8 @@ impl Voice {
         let Some(voice) = &config.mistral_voice else {
             return Ok(Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) });
         };
-        let found = process::run(Command::new("/usr/bin/security").args(["find-generic-password", "-s", "heyboss-mistral", "-w"]), Duration::from_secs(10))?;
-        if !found.ok {
-            bail!("the Mistral key is not in the keychain (service heyboss-mistral)");
-        }
         let model = config.mistral_model.clone().unwrap_or_else(|| "voxtral-mini-tts-3-1".into());
-        Ok(Voice::Mistral { key: found.out.trim().into(), voice: voice.clone(), model })
+        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model })
     }
 
     /// Calls `sound` with 48 kHz samples as soon as they exist, until it returns false.

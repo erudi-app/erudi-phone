@@ -3,9 +3,9 @@
 use crate::config::{self, Config};
 use crate::core::{self, Core, Host, Refused};
 use crate::imessage::{Messages, Phone};
-use crate::conversation::{Conversation, FromAgent, Tools};
-use crate::recognizer::Recognizer;
-use crate::speaker::{Player, Voice};
+use crate::conversation::{Conversation, FromAgent};
+use crate::speaker::Player;
+use crate::tools::CallTools;
 use crate::{call, process};
 use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
@@ -62,23 +62,6 @@ impl Host for Mac {
     }
 }
 
-/// Price of a million characters read by Mistral.
-const MISTRAL_USD: f64 = 13.0;
-
-struct LocalTools {
-    recognizer: Recognizer,
-    voice: Voice,
-}
-
-impl Tools for LocalTools {
-    fn recognize(&self, samples: &[f32]) -> Result<String> {
-        self.recognizer.recognize(samples)
-    }
-    fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {
-        self.voice.say(text, sound)
-    }
-}
-
 /// Phones the owner. Returns once they have answered; the conversation then goes on in the background.
 fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
     if core.call().is_some() {
@@ -90,13 +73,12 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
     let config = config::load()?;
     let owner = config.owner.clone().context("the owner is unknown")?;
     // Ready before it rings, so that the first answer is not kept waiting.
-    let tools = Arc::new(LocalTools { recognizer: Recognizer::start(&config)?, voice: Voice::new(&config)? });
-    let paid = config.mistral_voice.is_some();
+    let tools = Arc::new(CallTools::new(&config)?);
     let player = Arc::new(Player::default());
     let line = call::Line::open(player.clone())?;
     call::ring(&owner)?;
     let c = core.clone();
-    let talk = Conversation::start(player, tools, opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
+    let talk = Conversation::start(player, tools.clone(), opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
     core.say_live(json!({"call": "started"}));
     let core = core.clone();
@@ -113,9 +95,8 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
         talk.listen(heard, || over.load(Ordering::SeqCst));
         core.set_call(None);
         core.say_live(json!({"call": "ended"}));
-        let cost = if paid { (talk.characters() as f64 * MISTRAL_USD / 1e6 * 1e4).round() / 1e4 } else { 0.0 };
         let at = core::iso(Mac { gate: None }.now());
-        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "ended_at": at, "voice_cost_usd": cost, "transcript": talk.transcript()})) {
+        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "ended_at": at, "cost_usd": tools.cost(), "transcript": talk.transcript()})) {
             eprintln!("end of call: {e:#}");
         }
     });

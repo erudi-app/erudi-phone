@@ -17,6 +17,8 @@ const LEAD: usize = 15;
 pub enum Heard {
     /// Someone started to talk.
     Start,
+    /// Sound of the turn, as it comes.
+    Speech(Vec<f32>),
     /// Everything said so far in this turn. It may go on.
     Pause(Vec<f32>),
     /// The turn is over. Nothing was added since the last `Pause`.
@@ -30,6 +32,8 @@ pub struct Ear {
     loud: usize,
     quiet: usize,
     talking: bool,
+    /// How much of the turn has been given as `Speech`.
+    given: usize,
 }
 
 pub fn loudness(samples: &[f32]) -> f32 {
@@ -41,7 +45,22 @@ impl Ear {
         self.rest.extend(samples);
         let whole = self.rest.len() / FRAME * FRAME;
         let ready: Vec<f32> = self.rest.drain(..whole).collect();
-        ready.chunks(FRAME).filter_map(|frame| self.frame(frame)).collect()
+        let mut out = Vec::new();
+        for frame in ready.chunks(FRAME) {
+            let event = self.frame(frame);
+            if let Some(Heard::Pause(_)) = event {
+                out.extend(self.speech());
+            }
+            out.extend(event);
+        }
+        out.extend(self.speech());
+        out
+    }
+
+    fn speech(&mut self) -> Option<Heard> {
+        let new = self.turn.get(self.given..).filter(|new| self.talking && !new.is_empty())?.to_vec();
+        self.given = self.turn.len();
+        Some(Heard::Speech(new))
     }
 
     fn frame(&mut self, frame: &[f32]) -> Option<Heard> {
@@ -69,11 +88,31 @@ impl Ear {
             PAUSE => Some(Heard::Pause(self.turn.clone())),
             END => {
                 self.turn.clear();
+                self.given = 0;
                 (self.talking, self.loud, self.quiet) = (false, 0, 0);
                 Some(Heard::End)
             }
             _ => None,
         }
+    }
+}
+
+/// Brings a weak line to a comfortable level, piece by piece, without knowing what comes next.
+pub struct Level(f32);
+
+impl Default for Level {
+    fn default() -> Self {
+        Self(0.02) // seen on real calls
+    }
+}
+
+impl Level {
+    /// 48 kHz to 16 kHz.
+    pub fn apply(&mut self, samples: &[f32]) -> Vec<i16> {
+        let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+        self.0 = peak.max(self.0 * 0.999).max(0.005);
+        let gain = 0.5 / self.0;
+        samples.chunks_exact(3).map(|c| ((c[0] + c[1] + c[2]) / 3.0 * gain * 32_767.0) as i16).collect()
     }
 }
 
@@ -92,7 +131,7 @@ mod tests {
         (0..RATE / 1000 * ms).map(|i| (i as f32 * 0.05).sin() * level).collect()
     }
     fn names(heard: &[Heard]) -> Vec<&'static str> {
-        heard.iter().map(|h| match h { Heard::Start => "start", Heard::Pause(_) => "pause", Heard::End => "end" }).collect()
+        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::End => Some("end"), Heard::Speech(_) => None }).collect()
     }
 
     #[test]
@@ -102,7 +141,10 @@ mod tests {
         // Fed in odd pieces, as an audio device does.
         let heard: Vec<Heard> = audio.chunks(501).flat_map(|c| ear.hear(c)).collect();
         assert_eq!(names(&heard), ["start", "pause", "pause", "end"]);
-        let Heard::Pause(all) = &heard[2] else { unreachable!() };
+        let last = heard.iter().rposition(|h| matches!(h, Heard::Pause(_))).unwrap();
+        let Heard::Pause(all) = &heard[last] else { unreachable!() };
+        let live: Vec<f32> = heard[..last].iter().flat_map(|h| if let Heard::Speech(s) = h { s.clone() } else { vec![] }).collect();
+        assert_eq!(&live, all, "given as it came, nothing missing or repeated");
         let seconds = all.len() as f32 / RATE as f32;
         assert!((1.9..2.4).contains(&seconds), "both halves and a little silence: {seconds}");
         assert_eq!(names(&ear.hear(&[sound(300, 0.004), sound(900, 0.0)].concat())), ["start", "pause", "end"], "ready for the next one");
@@ -114,6 +156,18 @@ mod tests {
         let clicks: Vec<f32> = (0..20).flat_map(|_| [sound(40, 0.02), sound(300, 0.0)].concat()).collect();
         assert!(ear.hear(&clicks).is_empty());
         assert!(ear.hear(&sound(3000, 0.0005)).is_empty());
+    }
+
+    #[test]
+    fn the_level_follows_the_voice() {
+        let mut level = Level::default();
+        let loud = |out: Vec<i16>| out.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        assert!((15_000..17_000).contains(&loud(level.apply(&sound(100, 0.3)))), "never saturated");
+        for _ in 0..4000 {
+            level.apply(&sound(20, 0.01));
+        }
+        assert!((15_000..17_000).contains(&loud(level.apply(&sound(100, 0.01)))));
+        assert!(loud(level.apply(&sound(100, 0.0001))) < 1000, "noise stays noise");
     }
 
     #[test]
