@@ -7,7 +7,7 @@ use crate::conversation::{Conversation, FromAgent};
 use crate::speaker::Player;
 use crate::tools::CallTools;
 use crate::{call, process};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -95,7 +95,7 @@ impl Drop for InCall {
 /// How long the agent's side may be away during a call.
 const AWAY: Duration = Duration::from_secs(25);
 
-/// Everything is ready before `connect`, so that the first words are not kept waiting.
+/// A call from beginning to end; returns once it is connected.
 fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connect: impl FnOnce() -> Result<()>) -> Result<()> {
     if !core.has_listener() {
         bail!("no agent is listening: nobody would answer");
@@ -104,11 +104,24 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
         bail!("a call is already in progress");
     }
     let in_call = InCall(core.clone());
-    let tools = Arc::new(CallTools::new(config)?);
     let player = Arc::new(Player::default());
-    let line = call::Line::open(player.clone())?;
-    connect()?;
-    while line.heard.try_recv().is_ok() {} // ringing is not speech
+    let (tools, line) = if by == "owner" {
+        // They are waiting: pick up first. What they say meanwhile is kept by the line.
+        let c = config.clone();
+        let tools = std::thread::spawn(move || CallTools::new(&c));
+        connect()?;
+        let ready = call::Line::open(player.clone()).and_then(|line| Ok((Arc::new(tools.join().map_err(|_| anyhow!("no voice"))??), line)));
+        ready.inspect_err(|_| {
+            call::hang_up();
+        })?
+    } else {
+        // They must not wait after "hello": everything is ready before it rings.
+        let tools = Arc::new(CallTools::new(config)?);
+        let line = call::Line::open(player.clone())?;
+        connect()?;
+        while line.heard.try_recv().is_ok() {} // ringing is not speech
+        (tools, line)
+    };
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
@@ -415,6 +428,8 @@ pub fn install(chat_id: Option<i64>) -> Result<Value> {
     agent.insert("RunAtLoad".into(), true.into());
     agent.insert("KeepAlive".into(), true.into());
     agent.insert("ThrottleInterval".into(), 10.into());
+    // Otherwise macOS stretches our pauses, and a call rings for a long time before it is noticed.
+    agent.insert("ProcessType".into(), "Interactive".into());
     agent.insert("StandardErrorPath".into(), text(&log));
     let path = agent_path();
     std::fs::create_dir_all(path.parent().context("no parent directory")?)?;

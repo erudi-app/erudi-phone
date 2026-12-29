@@ -10,7 +10,8 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::CFString;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::process::Command;
-use std::sync::{Arc, mpsc};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const TO_CALL: &str = "BlackHole 2ch"; // what FaceTime uses as its microphone
@@ -64,11 +65,26 @@ impl Element {
     }
 }
 
+/// Remembered while the program lives: this is asked several times a second.
+fn pids(app: &str) -> Vec<i32> {
+    static KNOWN: Mutex<BTreeMap<String, Vec<i32>>> = Mutex::new(BTreeMap::new());
+    if let Some(pids) = KNOWN.lock().unwrap().get(app)
+        && pids.iter().all(|p| unsafe { libc::kill(*p, 0) } == 0)
+    {
+        return pids.clone();
+    }
+    let Ok(found) = process::run(Command::new("/usr/bin/pgrep").args(["-x", app]), Duration::from_secs(5)) else { return Vec::new() };
+    let pids: Vec<i32> = found.out.lines().filter_map(|l| l.trim().parse().ok()).collect();
+    if !pids.is_empty() {
+        KNOWN.lock().unwrap().insert(app.into(), pids.clone());
+    }
+    pids
+}
+
 /// Every visible element of these programs, menus left out.
 fn walk(apps: &[&str], visit: &mut impl FnMut(usize, &Element) -> bool) {
     for app in apps {
-        let Ok(found) = process::run(Command::new("/usr/bin/pgrep").args(["-x", app]), Duration::from_secs(5)) else { continue };
-        for pid in found.out.lines().filter_map(|l| l.trim().parse::<i32>().ok()) {
+        for pid in pids(app) {
             let root = Element(unsafe { AXUIElementCreateApplication(pid) });
             unsafe { AXUIElementSetMessagingTimeout(root.0, 0.5) };
             let mut stack = vec![(0, root)];
@@ -321,7 +337,7 @@ pub fn ring(owner: &str) -> Result<()> {
 pub fn wait_for_owner(owner: impl Fn() -> Option<String>) -> String {
     let mut reported = false;
     loop {
-        std::thread::sleep(Duration::from_millis(700));
+        std::thread::sleep(Duration::from_millis(300));
         let Some(banner) = find(State::Incoming) else {
             reported = false;
             continue;
@@ -380,6 +396,34 @@ mod tests {
         assert!(!is_from(&from("Owner"), "") && !is_from(&from(""), " "), "no name, no call");
         assert!(!is_from(&["AXGenericElement | Owner, FaceTime vidéo"], "Owner"), "the camera stays off");
         assert_eq!(state(&["AXButton | Accepter", "Refuser les réunions"]), State::Idle);
+    }
+
+    /// On this Mac: cargo test how_long -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn how_long() {
+        for _ in 0..3 {
+            let start = Instant::now();
+            let mut n = 0;
+            walk(&["NotificationCenter"], &mut |_, _| { n += 1; true });
+            println!("notification centre: {n} elements in {:?}", start.elapsed());
+        }
+        let start = Instant::now();
+        let _ = process::run(Command::new("/usr/bin/pgrep").args(["-x", "NotificationCenter"]), Duration::from_secs(5));
+        println!("pgrep: {:?}", start.elapsed());
+        let config = crate::config::load().unwrap();
+        for _ in 0..2 {
+            let start = Instant::now();
+            let _key = crate::speaker::mistral_key().unwrap();
+            println!("key: {:?}", start.elapsed());
+            let start = Instant::now();
+            let tools = crate::tools::CallTools::new(&config).unwrap();
+            println!("tools: {:?}", start.elapsed());
+            drop(tools);
+            let start = Instant::now();
+            let line = Line::open(Arc::default());
+            println!("line: {:?} {}", start.elapsed(), line.map(|_| "ok".into()).unwrap_or_else(|e| e.to_string()));
+        }
     }
 
     #[test]
