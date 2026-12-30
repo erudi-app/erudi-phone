@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// Said when the agent has been silent for that long. It is asked to announce its own searches: this is the safety net.
-const FILLERS: [(f32, &str); 3] = [(8.0, "Une seconde, je regarde."), (20.0, "Je cherche encore."), (45.0, "Toujours là, ça prend un peu de temps.")];
+const FILLERS_AFTER: [f32; 3] = [8.0, 20.0, 45.0];
+const FILLERS: [&str; 3] = ["One moment, let me check.", "Still looking.", "Still here, this is taking a while."];
 
 /// Words of someone who listens, not of someone who wants to speak.
 fn only_listening(text: &str) -> bool {
@@ -89,15 +90,16 @@ pub struct Conversation {
     log: Mutex<Vec<Value>>,
     opening: Mutex<Option<String>>,
     clock: Mutex<Option<Instant>>,
+    fillers: Vec<String>,
     tell: Box<dyn Fn(Value) + Send + Sync>,
 }
 
 impl Conversation {
     /// `tell` passes the owner's words to the agent.
-    pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
+    pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, fillers: Option<Vec<String>>, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<()>();
         let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
-        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), tell });
+        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), fillers: fillers.unwrap_or_else(|| FILLERS.map(String::from).to_vec()), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
             // Woken by new text, and often enough to follow what is being played.
@@ -365,11 +367,11 @@ impl Conversation {
             turn.asked_at = Some(Instant::now()); // the silence has not begun
             return;
         }
-        if let Some((after, text)) = FILLERS.get(turn.fillers)
+        if let (Some(after), Some(text)) = (FILLERS_AFTER.get(turn.fillers), self.fillers.get(turn.fillers))
             && since.elapsed().as_secs_f32() >= *after
         {
             turn.fillers += 1;
-            self.queue(&mut turn, text.to_string());
+            self.queue(&mut turn, text.clone());
         }
     }
 
@@ -447,7 +449,7 @@ mod tests {
     fn call(opening: &str) -> Call {
         let (told, tools) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Fake(Mutex::default())));
         let t = told.clone();
-        let talk = Conversation::start(Arc::default(), tools.clone(), opening.into(), Box::new(move |v| t.lock().unwrap().push(v)));
+        let talk = Conversation::start(Arc::default(), tools.clone(), opening.into(), None, Box::new(move |v| t.lock().unwrap().push(v)));
         let (line, heard) = mpsc::channel();
         let c = talk.clone();
         std::thread::spawn(move || c.listen(&heard, || false));
@@ -822,7 +824,7 @@ mod tests {
         until(|| c.talk.player.busy());
         std::thread::sleep(Duration::from_millis(50));
         c.hear(2000);
-        assert_eq!(c.talk.transcript().last().unwrap()["agent"], FILLERS[0].1);
+        assert_eq!(c.talk.transcript().last().unwrap()["agent"], FILLERS[0]);
         c.agent(n, "Trouvée. Elle ");
         assert!(c.talk.turn.lock().unwrap().asked_at.is_none());
     }

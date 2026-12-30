@@ -127,9 +127,10 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
         tools.prepare(&opening);
     }
     let c = core.clone();
-    let talk = Conversation::start(player, tools.clone(), opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
+    let talk = Conversation::start(player, tools.clone(), opening, config.fillers.clone(), Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
-    core.say_live(json!({"call": "started", "by": by}));
+    core.say_live(json!({"call": "started", "by": by, "answer_in": config.answer_in}));
+    let lost = config.lost_agent.clone().unwrap_or_else(|| "I have lost the connection with the agent. I am hanging up, please send a message.".into());
     let (core, by) = (core.clone(), by.to_string());
     std::thread::spawn(move || {
         let call::Line { heard, .. } = &line;
@@ -144,7 +145,7 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
                 present.elapsed() > AWAY
             });
             if present.elapsed() > AWAY {
-                t.announce("J'ai perdu la connexion avec mon cerveau. Je raccroche, écris-moi un message.");
+                t.announce(&lost);
                 t.goodbye(Duration::from_secs(1));
             }
             o.store(true, Ordering::SeqCst);

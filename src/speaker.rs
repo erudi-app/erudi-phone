@@ -4,9 +4,10 @@ use crate::{config::Config, pitch::Pitch, process};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
+use std::hash::{Hash, Hasher};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -66,17 +67,33 @@ fn plain(text: &str) -> String {
 }
 
 pub fn mistral_key() -> Result<String> {
-    let found = process::run(Command::new("/usr/bin/security").args(["find-generic-password", "-s", "heyboss-mistral", "-w"]), Duration::from_secs(10))?;
+    key("heyboss-mistral")
+}
+
+fn key(service: &str) -> Result<String> {
+    let found = process::run(Command::new("/usr/bin/security").args(["find-generic-password", "-s", service, "-w"]), Duration::from_secs(10))?;
     if !found.ok {
-        bail!("the Mistral key is not in the keychain (service heyboss-mistral)");
+        bail!("the key is not in the keychain (service {service})");
     }
     Ok(found.out.trim().into())
+}
+
+impl Hash for Voice {
+    /// What makes the sound different. Not the key.
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            Voice::Mac { name } => name.hash(state),
+            Voice::Mistral { voice, model, expressiveness, pitch, speed, .. } => (voice, model, expressiveness.map(f64::to_bits), pitch.to_bits(), speed.to_bits()).hash(state),
+            Voice::Eleven { voice, model, pitch, speed, .. } => (voice, model, pitch.to_bits(), speed.to_bits()).hash(state),
+        }
+    }
 }
 
 pub enum Voice {
     /// The voice built into macOS: free, plain, always there.
     Mac { name: String },
     Mistral { key: String, voice: String, model: String, expressiveness: Option<f64>, pitch: f64, speed: f64 },
+    Eleven { key: String, voice: String, model: String, pitch: f64, speed: f64 },
 }
 
 impl Voice {
@@ -85,15 +102,21 @@ impl Voice {
     }
 
     pub fn new(config: &Config) -> Result<Self> {
+        let (pitch, speed) = (config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.5), config.voice_speed.unwrap_or(1.0).clamp(0.5, 2.0));
+        if let Some(voice) = &config.eleven_voice {
+            let model = config.eleven_model.clone().unwrap_or_else(|| "eleven_v4_turbo".into());
+            return Ok(Voice::Eleven { key: key("heyboss-elevenlabs")?, voice: voice.clone(), model, pitch, speed });
+        }
         let Some(voice) = &config.mistral_voice else {
             return Ok(Self::mac(config));
         };
         let model = config.mistral_model.clone().unwrap_or_else(|| "voxtral-mini-tts-3-1".into());
-        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model, expressiveness: config.mistral_expressiveness, pitch: config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.5), speed: config.voice_speed.unwrap_or(1.0).clamp(0.5, 2.0) })
+        Ok(Voice::Mistral { key: mistral_key()?, voice: voice.clone(), model, expressiveness: config.mistral_expressiveness, pitch, speed })
     }
 
     /// Calls `sound` with 48 kHz samples as soon as they exist, until it returns false.
-    pub fn say(&self, text: &str, mut sound: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
+    /// `patient` when nobody is waiting for it.
+    pub fn say(&self, text: &str, patient: bool, mut sound: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
         match self {
             Voice::Mac { name } => {
                 let file = std::env::temp_dir().join(format!("heyboss-say-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
@@ -103,13 +126,34 @@ impl Voice {
                 done?;
                 sound(samples?.into_iter().map(|s| s as f32 / 32_768.0).collect());
             }
+            Voice::Eleven { key, voice, model, pitch, speed } => {
+                let wait = Duration::from_secs(if patient { 20 } else { 4 });
+                let mut answer = agent().post(format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream?output_format=pcm_24000"))
+                    .header("xi-api-key", key).header("Content-Type", "application/json")
+                    .config().timeout_recv_response(Some(wait)).build().send(serde_json::json!({"text": text, "model_id": model}).to_string())?;
+                if answer.status() != 200 {
+                    let why = answer.body_mut().read_to_string().unwrap_or_default();
+                    bail!("ElevenLabs answered {}: {}", answer.status(), why.chars().take(300).collect::<String>());
+                }
+                let (mut body, mut decoder, mut deeper) = (answer.into_body().into_reader(), Pcm24::default(), Pitch::new(*pitch, *speed));
+                let mut bytes = [0; 4800]; // a tenth of a second
+                loop {
+                    let n = body.read(&mut bytes)?;
+                    if n == 0 {
+                        break;
+                    }
+                    if !sound(deeper.push(&decoder.decode_16(&bytes[..n]))) {
+                        return Ok(());
+                    }
+                }
+                sound(deeper.finish());
+            }
             Voice::Mistral { key, voice, model, expressiveness, pitch, speed } => {
                 let mut body = serde_json::json!({"model": model, "voice_id": voice, "input": text, "response_format": "pcm", "stream": true});
                 if let Some(value) = expressiveness {
                     body["expressiveness"] = (*value).into();
                 }
-                let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(3))).timeout_recv_response(Some(Duration::from_secs(4))).timeout_global(Some(Duration::from_secs(40))).http_status_as_error(false).build().into();
-                let mut answer = agent.post("https://api.mistral.ai/v1/audio/speech").header("Authorization", format!("Bearer {key}"))
+                let mut answer = agent().post("https://api.mistral.ai/v1/audio/speech").header("Authorization", format!("Bearer {key}"))
                     .header("Content-Type", "application/json").send(body.to_string())?;
                 if answer.status() != 200 {
                     let why = answer.body_mut().read_to_string().unwrap_or_default();
@@ -134,6 +178,15 @@ impl Voice {
     }
 }
 
+/// One for all requests: connections stay open, which saves a tenth of a second each time.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(3))).timeout_recv_response(Some(Duration::from_secs(4)))
+            .timeout_global(Some(Duration::from_secs(40))).http_status_as_error(false).build().into()
+    })
+}
+
 /// 24 kHz float samples to 48 kHz. Pieces can end in the middle of a sample.
 #[derive(Default)]
 struct Pcm24 {
@@ -142,6 +195,19 @@ struct Pcm24 {
 }
 
 impl Pcm24 {
+    /// The same for 16-bit samples.
+    fn decode_16(&mut self, bytes: &[u8]) -> Vec<f32> {
+        self.rest.extend(bytes);
+        let whole = self.rest.len() / 2 * 2;
+        let ready: Vec<u8> = self.rest.drain(..whole).collect();
+        ready.chunks_exact(2).flat_map(|b| {
+            let s = i16::from_le_bytes([b[0], b[1]]) as f32 / 32_768.0;
+            let middle = (self.last + s) / 2.0;
+            self.last = s;
+            [middle, s]
+        }).collect()
+    }
+
     fn decode(&mut self, bytes: &[u8]) -> Vec<f32> {
         self.rest.extend(bytes);
         let whole = self.rest.len() / 4 * 4;
@@ -336,7 +402,7 @@ mod tests {
             for _ in 0..6 {
                 let (start, mut first) = (std::time::Instant::now(), None);
                 all.clear();
-                voice.say("Salut, c'est la voix que tu as choisie, un peu plus grave. Alors, tu en penses quoi ?", |s| {
+                voice.say("Salut, c'est la voix que tu as choisie, un peu plus grave. Alors, tu en penses quoi ?", false, |s| {
                     if !s.is_empty() {
                         first.get_or_insert_with(|| start.elapsed().as_millis());
                     }
@@ -427,5 +493,7 @@ mod tests {
         let mut all = d.decode(&bytes[..3]);
         all.extend(d.decode(&bytes[3..]));
         assert_eq!(all, [0.25, 0.5, 0.0, -0.5]);
+        let mut d = Pcm24::default();
+        assert_eq!([d.decode_16(&[0, 64, 0]), d.decode_16(&[192])].concat(), [0.25, 0.5, 0.0, -0.5]);
     }
 }

@@ -8,6 +8,7 @@ use crate::recognizer::{Recognizer, wav};
 use crate::speaker::{Voice, mistral_key};
 use anyhow::Result;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::os::unix::fs::PermissionsExt;
@@ -16,6 +17,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Prices of Mistral: a million characters read aloud, a minute listened to.
 const SPEAKING_USD: f64 = 13.0;
+/// The same for ElevenLabs, at the listed price of its fast models.
+const ELEVEN_USD: f64 = 40.0;
 const LISTENING_USD: f64 = 0.008;
 /// Beyond this, Whisper takes over for the turn. Usually 0.2 s.
 const LATE: Duration = Duration::from_millis(1500);
@@ -65,17 +68,36 @@ impl CallTools {
         })
     }
 
-    /// So that it can be said without any delay.
+    /// So that it can be said without any delay. Kept on disk from one call to the next.
+    /// It also wakes the voice up: one that has not been used for long takes ten seconds to answer.
     pub fn prepare(self: &Arc<Self>, text: &str) {
         let (this, text) = (self.clone(), text.trim().to_string());
         if text.is_empty() {
             return;
         }
         std::thread::spawn(move || {
+            let file = state_dir().join(format!("said-{:016x}.pcm", {
+                let mut hash = DefaultHasher::new();
+                (&this.voice, &text).hash(&mut hash);
+                hash.finish()
+            }));
+            let kept = std::fs::read(&file).ok().filter(|b| !b.is_empty());
+            let known = kept.is_some();
+            if let Some(bytes) = kept {
+                let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+                this.prepared.lock().unwrap().insert(text.clone(), samples);
+            }
+            let words = if known { "Yes." } else { &text };
+            this.characters.fetch_add(words.len(), Ordering::Relaxed);
             let mut all = Vec::new();
-            let said = this.say(&text, &mut |sound| { all.extend(sound); true });
-            if said.is_ok() {
-                this.prepared.lock().unwrap().insert(text, all);
+            // Not `self.say`: the voice of macOS must not be kept in place of this one.
+            match this.voice.say(words, true, |sound| { all.extend(sound); true }) {
+                Err(e) => eprintln!("preparing the voice: {e:#}"),
+                Ok(()) if !known => {
+                    let _ = std::fs::write(&file, all.iter().flat_map(|s: &f32| s.to_le_bytes()).collect::<Vec<u8>>());
+                    this.prepared.lock().unwrap().insert(text, all);
+                }
+                Ok(()) => {}
             }
         });
     }
@@ -94,7 +116,8 @@ impl CallTools {
     }
 
     pub fn cost(&self) -> f64 {
-        let speaking = if self.config.mistral_voice.is_some() { self.characters.load(Ordering::Relaxed) as f64 * SPEAKING_USD / 1e6 } else { 0.0 };
+        let price = if self.config.eleven_voice.is_some() { ELEVEN_USD } else if self.config.mistral_voice.is_some() { SPEAKING_USD } else { 0.0 };
+        let speaking = self.characters.load(Ordering::Relaxed) as f64 * price / 1e6;
         let listening = self.samples.load(Ordering::Relaxed) as f64 / RATE as f64 / 60.0 * LISTENING_USD;
         ((speaking + listening) * 1e4).round() / 1e4
     }
@@ -156,7 +179,7 @@ impl Tools for CallTools {
         }
         self.characters.fetch_add(text.chars().count(), Ordering::Relaxed);
         let mut begun = false;
-        let said = self.voice.say(text, |samples| {
+        let said = self.voice.say(text, false, |samples| {
             begun |= !samples.is_empty();
             sound(samples)
         });
@@ -164,7 +187,7 @@ impl Tools for CallTools {
             // Better a plain voice than a missing sentence.
             Err(e) if !begun => {
                 eprintln!("voice: {e:#}, using the one of macOS");
-                Voice::mac(&self.config).say(text, sound)
+                Voice::mac(&self.config).say(text, false, sound)
             }
             other => other,
         }
@@ -188,7 +211,7 @@ mod tests {
             let player = Arc::new(Player::default());
             let (tx, rx) = std::sync::mpsc::channel();
             let tools = Arc::new(CallTools::new(&config).unwrap());
-            let talk = Conversation::start(player.clone(), tools, String::new(), Box::new(move |w| { let _ = tx.send(w); }));
+            let talk = Conversation::start(player.clone(), tools, String::new(), None, Box::new(move |w| { let _ = tx.send(w); }));
             let (line, heard) = std::sync::mpsc::channel::<Vec<f32>>();
             let t = talk.clone();
             std::thread::spawn(move || t.listen(&heard, || false));

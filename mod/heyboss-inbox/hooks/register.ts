@@ -16,7 +16,7 @@ let turn: string | null = null
 let answering: { turnId: string; answer: number } | null = null
 
 /** A phone call in progress. `answer` numbers the owner's last words: every reply carries it. */
-let call: { answer: number; speaker: ChildToken | null; turns: number; byOwner: boolean } | null = null
+let call: { answer: number; speaker: ChildToken | null; turns: number; byOwner: boolean; language: string | null } | null = null
 
 function prompt(line: string): Entry {
   const event = JSON.parse(line)
@@ -31,8 +31,9 @@ type Words = { answer: number; said: string; interrupted?: string; continued?: b
 /** The rules come with the first words, then now and then: a long call must not bury them. */
 const RULES_EVERY = 8
 
-function spoken(words: Words, turn: number, byOwner: boolean): string {
+function spoken(words: Words, turn: number, byOwner: boolean, language: string | null): string {
   const notes = []
+  const inLanguage = language ? `in ${language}, whatever language they speak` : 'in the language they speak'
   if (turn === 0 && byOwner) notes.push(words.opening_not_said ? 'They are the one calling: greet them in a word and answer.' : 'They are the one calling, and have already been greeted.')
   if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
   if (words.continued) notes.push('You answered before they had finished, and they did not hear you. These are their whole words, put back together: they replace the beginning you already have.')
@@ -41,7 +42,7 @@ function spoken(words: Words, turn: number, byOwner: boolean): string {
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,
-    turn % RULES_EVERY !== 0 ? 'Read aloud as you write it: short, spoken, at once.' : 'Everything you write now is read aloud as you write it. Answer at once, in the language they speak, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with little thinking and no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")',
+    turn % RULES_EVERY !== 0 ? `Read aloud as you write it: short, spoken, at once, ${inLanguage}.` : `Everything you write now is read aloud as you write it. Answer at once, ${inLanguage}, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with little thinking and no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")`,
   ].join('\n')
 }
 
@@ -50,12 +51,12 @@ async function live($: EngineInterface, line: string): Promise<void> {
   if (event.call === 'started') {
     if (call) return
     const home = await $.env.get('HOME')
-    call = { answer: 0, speaker: null, turns: 0, byOwner: event.by === 'owner' }
+    call = { answer: 0, speaker: null, turns: 0, byOwner: event.by === 'owner', language: event.answer_in ?? null }
     call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/heyboss`, 'speak'] })).token
   } else if (event.call === 'said' && call) {
     // Set before submitting: the next model request is the one that reads these words.
     call.answer = event.words.answer
-    const text = spoken(event.words, call.turns++, call.byOwner)
+    const text = spoken(event.words, call.turns++, call.byOwner, call.language)
     // Like Ctrl+Enter: what the owner says must not wait for a long tool to finish.
     if (turn !== null) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
     void pass($, text, event.words.answer, 3) // not awaited: the next words must be able to interrupt this turn
