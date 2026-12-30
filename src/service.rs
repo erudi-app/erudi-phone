@@ -162,7 +162,7 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
                 if c.has_listener() {
                     present = Instant::now();
                 }
-                present.elapsed() > AWAY
+                present.elapsed() > AWAY || t.left_alone()
             });
             if present.elapsed() > AWAY {
                 t.announce(&lost);
