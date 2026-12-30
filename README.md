@@ -16,9 +16,9 @@ You leave a long task running and walk away. Ten minutes later the agent has a q
 
 With heyboss, it sends you an iMessage. If it is urgent, your phone rings, and you talk it through:
 
-> **Agent:** The staging migration failed. Shall I roll back?
-> **You:** Wait, which table?
-> **Agent:** Orders. A column is missing, so nothing was written.
+> **Agent:** The staging migration failed. Shall I roll back?<br>
+> **You:** Wait, which table?<br>
+> **Agent:** Orders. A column is missing, so nothing was written.<br>
 > **You:** Then roll back, and send me a message when it's done.
 
 *(An example of what a call sounds like.)*
