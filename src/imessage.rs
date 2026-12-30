@@ -100,6 +100,16 @@ impl Messages {
         Ok(db)
     }
 
+    /// The latest iMessage conversation with that person alone.
+    pub fn conversation_with(&self, owner: &str) -> Result<i64> {
+        self.open()?
+            .query_row("SELECT c.ROWID FROM chat c JOIN chat_handle_join j ON j.chat_id=c.ROWID JOIN handle h ON h.ROWID=j.handle_id
+                WHERE h.id=?1 COLLATE NOCASE AND c.guid NOT LIKE 'SMS%' AND IFNULL(c.last_addressed_handle, '')<>''
+                AND (SELECT COUNT(*) FROM chat_handle_join o WHERE o.chat_id=c.ROWID)=1 ORDER BY c.ROWID DESC LIMIT 1", [owner], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| anyhow!("no iMessage conversation with that owner yet: exchange one message each way first, and give the number with its country code"))
+    }
+
     /// The conversation: exactly one other person, and our own address in it.
     pub fn chat(&self) -> Result<Chat> {
         let db = self.open()?;
@@ -345,6 +355,8 @@ mod tests {
     fn reads_the_conversation() {
         let (_dir, phone, db) = fixture();
         assert_eq!(phone.chat().unwrap(), Chat { guid: "any;-;+33600000000".into(), sender: "+33600000000".into(), account: "claude@example.com".into() });
+        assert_eq!(phone.conversation_with("+33600000000").unwrap(), 7);
+        assert!(phone.conversation_with("+33699999999").is_err());
         db.execute("INSERT INTO message(ROWID,guid,attributedBody) VALUES(1,'A',?)", [stream(&[5], "Reçu")]).unwrap();
         db.execute("INSERT INTO message(ROWID,guid,text,service) VALUES(2,'B','sms','SMS')", []).unwrap();
         db.execute("INSERT INTO message(ROWID,guid,text,is_audio_message) VALUES(3,'C','\u{fffc}',1)", []).unwrap();

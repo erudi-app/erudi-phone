@@ -1,0 +1,13 @@
+{
+  "name": "heyboss",
+  "owner": {
+    "name": "heyboss"
+  },
+  "plugins": [
+    {
+      "name": "heyboss-inbox",
+      "source": "./mod/heyboss-inbox",
+      "description": "Puts the owner's iMessages and phone calls into one Claude Code session as soon as they arrive."
+    }
+  ]
+}

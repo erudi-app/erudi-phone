@@ -50,8 +50,11 @@ enum Cmd {
     Seen { event: i64 },
     /// Load the background service
     Install {
-        /// Conversation with the owner, as numbered in the Messages database
+        /// The owner's phone number (+15551234567) or Apple Account address, as Messages shows it
         #[arg(long)]
+        owner: Option<String>,
+        /// Conversation with the owner, as numbered in the Messages database, instead of --owner
+        #[arg(long, conflicts_with = "owner")]
         chat_id: Option<i64>,
     },
     /// Remove the background service, keep the history
@@ -97,7 +100,7 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
         Cmd::Reopen { topic } => service::ask(&Request::Reopen { topic }),
         Cmd::Listen => service::ask(&Request::Listen),
         Cmd::Seen { event } => service::ask(&Request::Seen { event }),
-        Cmd::Install { chat_id } => show(service::install(chat_id)?),
+        Cmd::Install { owner, chat_id } => show(service::install(owner, chat_id)?),
         Cmd::Uninstall => show(service::uninstall()?),
         Cmd::Call { mut opening } => {
             if opening == "-" {

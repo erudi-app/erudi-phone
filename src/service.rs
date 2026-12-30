@@ -215,7 +215,12 @@ pub fn run() -> Result<()> {
     }
     crate::voice::clean_up(&config); // left behind if the service died while transcribing
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    let phone = || Messages::new(database(), config.chat_id);
+    if config.chat_id == 0 {
+        let owner = config.owner.as_deref().context("the owner is unknown: heyboss install --owner <phone number or address>")?;
+        config.chat_id = Messages::new(database(), 0).conversation_with(owner)?;
+    }
+    let chat_id = config.chat_id;
+    let phone = || Messages::new(database(), chat_id);
     // Without access there is nothing to serve: launchd tries again later.
     let chat = phone().chat()?;
     let start = phone().newest()?;
@@ -436,14 +441,18 @@ fn domain() -> String {
     format!("gui/{}", unsafe { libc::getuid() })
 }
 
-pub fn install(chat_id: Option<i64>) -> Result<Value> {
-    let mut settings = match (config::load(), chat_id) {
-        (Ok(settings), _) => settings,
-        (Err(_), Some(_)) if !config::config_path().exists() => Config::default(),
-        (Err(e), _) => return Err(e),
+pub fn install(owner: Option<String>, chat_id: Option<i64>) -> Result<Value> {
+    let mut settings = match config::load() {
+        Ok(settings) => settings,
+        Err(_) if (owner.is_some() || chat_id.is_some()) && !config::config_path().exists() => Config::default(),
+        Err(e) => return Err(e),
     };
     if let Some(id) = chat_id {
-        settings.chat_id = id;
+        (settings.chat_id, settings.owner, settings.account) = (id, None, None);
+    }
+    if let Some(owner) = owner {
+        // The service finds the conversation: this program has no access to Messages when run from a terminal.
+        (settings.chat_id, settings.owner, settings.account) = (0, Some(owner.replace([' ', '-', '(', ')'], "")), None);
     }
     config::save(&settings)?;
     let dir = config::state_dir();

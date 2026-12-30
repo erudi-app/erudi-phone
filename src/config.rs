@@ -7,7 +7,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// The conversation with the owner, as numbered in the Messages database.
+    /// The conversation with the owner, as numbered in the Messages database. 0: found from `owner`.
     pub chat_id: i64,
     /// The owner's address and ours in that conversation. Recorded at the first start, then never guessed again.
     pub owner: Option<String>,

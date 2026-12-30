@@ -50,7 +50,7 @@ function spoken(words: Words, turn: number, byOwner: boolean, language: string |
     ...notes,
     // Thinking first costs one to four seconds of silence.
     'Do not think before writing: your very first token is the first spoken word of the answer.',
-    turn % RULES_EVERY !== 0 ? `Read aloud as you write it: short, spoken, at once, ${inLanguage}.` : `Everything you write now is read aloud as you write it. Answer at once, ${inLanguage}, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, "Appeler")`,
+    turn % RULES_EVERY !== 0 ? `Read aloud as you write it: short, spoken, at once, ${inLanguage}.` : `Everything you write now is read aloud as you write it. Answer at once, ${inLanguage}, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, phone calls)`,
   ].join('\n')
 }
 
@@ -181,7 +181,7 @@ async function attach($: EngineInterface): Promise<void> {
 }
 
 export const register: Register = (on, options) => {
-  target = String(options.session ?? 'ORCHESTRATOR')
+  target = String(options.session ?? 'main')
   compactAt = Number(options.compact_at ?? 0) || 0
 
   on('session.start', async ($, e, next) => {

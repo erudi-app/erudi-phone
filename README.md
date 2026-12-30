@@ -1,87 +1,104 @@
-# heyboss
+<h1 align="center">heyboss</h1>
+<p align="center"><b>Your coding agent calls your iPhone when it needs you.</b></p>
+<p align="center">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="macOS" src="https://img.shields.io/badge/platform-macOS-lightgrey">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-orange">
+</p>
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#use-it">Use it</a> ·
+  <a href="#documentation">Documentation</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-Lets a coding agent reach its owner over iMessage or by phone (FaceTime Audio), and get the replies as they arrive.
+You leave a long task running and walk away. Ten minutes later the agent has a question, and it sits there until you come back.
 
-An agent that needs a decision sends one message from its own Apple Account. The question stays open, with an hourly reminder, until you answer from your phone. Your answer lands in the agent's conversation and wakes it up.
+With heyboss, it sends you an iMessage. If it is urgent, your phone rings, and you talk it through:
+
+> **Agent:** The staging migration failed. Shall I roll back?
+> **You:** Wait, which table?
+> **Agent:** Orders. A column is missing, so nothing was written.
+> **You:** Then roll back, and send me a message when it's done.
+
+*(An example of what a call sounds like.)*
+
+The voice on the phone is **the very session that is doing the work**, with everything it already knows. It is not a second assistant that has to be briefed.
+
+- **Real phone calls.** FaceTime Audio, both ways: it calls you, or you call it. Cut it off, hesitate, ask it to hold on.
+- **iMessage that doesn't get lost.** A question stays open, with a reminder every hour, until you answer by text, voice message or 👍.
+- **Your answer wakes the agent up.** Nothing polls it, so waiting costs no tokens.
+- **No phone number to rent, no server, no app to install.** Your Mac, your iPhone and a second Apple Account.
+
+Made for [Claude Code](https://code.claude.com). iMessage works with anything that can run a command.
+
+## Install
+
+You need a Mac with macOS 14 or newer (tested on macOS 26), [Rust](https://rustup.rs), and **a second Apple Account** for the agent, signed in to Messages on that Mac. Exchange one iMessage each way between that account and your iPhone first.
+
+**1. The program**
+
+```bash
+git clone https://github.com/rayanhanader/heyboss && cd heyboss
+scripts/install.sh "+15551234567"     # your own number, with its country code
+```
+
+It is built on your Mac. Then allow `~/.local/opt/heyboss/heyboss` under System Settings > Privacy & Security > **Full Disk Access**. `heyboss status` should say `"receiving":true`.
+
+**2. The Claude Code plugin**
+
+```
+/plugin install heyboss-inbox --marketplace rayanhanader/heyboss
+```
+
+Name the session that should receive your answers with `/rename main`, or choose another name in the plugin's options.
+
+**3. Phone calls** take ten more minutes: two virtual audio devices and one permission. Follow [Set up phone calls](docs/calls.md).
+
+## Use it
+
+Ask your agent, in your own words: *"Message me if you need a decision"*, *"Call me when the tests are done"*. Or from a terminal:
 
 ```bash
 heyboss send "SHOP: tests pass. Ship now or wait for your review?"   # opens a topic, reminded hourly
 heyboss send --topic 3 "Monday's version."                           # follow-up
 heyboss send --no-reply "It is live."                                # plain information
-heyboss status                                                       # open topics, last message, health
-heyboss close 3 / heyboss reopen 3
-heyboss call "The migration failed. Shall I roll back?"               # rings, and says it once you have picked up
-heyboss hangup                                                      # once the last sentence has been said
+heyboss call "The migration failed. Shall I roll back?"              # rings, and says it once you have picked up
+heyboss status                                                       # open topics, health
+heyboss close 3                                                      # settled, no more reminders
 ```
 
-- **Event-driven.** The kernel wakes the service when Messages writes. Nothing polls the agent, nothing costs tokens while waiting.
-- **Nothing gets lost.** An event comes back until it is marked `seen`. A message whose fate is unknown is never sent twice.
-- **Voice messages** arrive as text, marked as an automatic transcript: made locally with Whisper, or Apple's when Whisper is not available. If the text takes more than 30 seconds, the message is announced first.
-- **Phone calls** are real conversations: you can interrupt, hesitate, or ask it to wait. You can also call the agent. See [Phone calls](#phone-calls).
-- **One permission, one program.** Only the background service gets Full Disk Access, not your terminal nor the agent. It lends that access to the commands named in its settings (`gate`, `model_lock`, `whisper-cli`), so only name programs you trust.
+## What leaves your Mac
 
-## Requirements
+Nothing beyond Apple and your agent, by default: Whisper listens and macOS speaks. That is slower and plainer, so you can bring your own keys for [Mistral](docs/calls.md#better-ears-and-a-better-voice) (listening) and ElevenLabs (voice). Your voice then goes to Mistral during calls, and the agent's sentences go to ElevenLabs. In our calls that cost between 2 and 13 cents each.
 
-macOS 14 or newer, a second Apple Account signed in to Messages on this Mac, and `whisper-cli` (`brew install whisper-cpp`) with a model for voice messages.
+heyboss can read your Messages database, which is a lot to ask. It reads one conversation, only picks up calls from the name you set, and has no telemetry. See [Privacy and security](docs/privacy.md).
 
-## Install
+## Documentation
 
-```bash
-cargo build --release
-mkdir -p ~/.local/opt/heyboss && cp target/release/heyboss ~/.local/opt/heyboss/
-scripts/sign.sh ~/.local/opt/heyboss/heyboss     # keeps permissions from one build to the next
-ln -s ~/.local/opt/heyboss/heyboss ~/.local/bin/heyboss
-heyboss install --chat-id N
-```
-
-Then allow `~/.local/opt/heyboss/heyboss` in System Settings > Privacy & Security > Full Disk Access. macOS asks once more, for Messages, at the first send.
-
-To receive the messages in Claude Code, install the mod: `claude plugin marketplace add ./mod`, then `claude plugin install heyboss-inbox@heyboss`.
-
-## Settings
-
-`~/.config/heyboss/config.json`:
-
-| Key | Meaning |
+| | |
 |---|---|
-| `chat_id` | The conversation with you, as numbered in the Messages database |
-| `reminder` | First line of a reminder |
-| `gate` | Command run before anything is sent. Nothing leaves when it fails, freezes, prints nothing or prints `OFF` |
-| `whisper_model`, `language` | Model file and spoken language for voice messages |
-| `model_lock` | Command that takes a machine-wide lock before loading a model: `<command> acquire\|release heyboss` |
+| [Set up phone calls](docs/calls.md) | Audio devices, permissions, voices, and what to do when it stays silent |
+| [Configuration](docs/configuration.md) | Every setting, and what we recommend |
+| [How it works](docs/architecture.md) | From your voice to the agent and back |
+| [Design choices](docs/decisions.md) | Why Rust, why FaceTime, why the same session, and what we tried and dropped |
+| [Performance](docs/performance.md) | What makes an answer fast or slow, with our measurements |
+| [Privacy and security](docs/privacy.md) | What is read, stored and sent, and who can reach your agent |
 
-## Phone calls
+## Good to know
 
-The agent rings your iPhone from its own Apple Account. Your words are transcribed as you speak, reach the agent's conversation as an ordinary message, and its answer is spoken while it is being written.
+- macOS only, and FaceTime must be in English or French: heyboss presses its buttons by name. [Adding a language](CONTRIBUTING.md#add-a-language) is a two-line change.
+- Your Mac must be awake. Calls with a locked screen have not been tested.
+- It uses Messages and FaceTime the way you would, on an account of your own. Apple may limit an account that sends too much; heyboss stops by itself when something looks like a loop.
 
-What you need, on top of the above:
+## Other projects
 
-- [BlackHole](https://github.com/ExistentialAudio/BlackHole), both `blackhole-2ch` and `blackhole-16ch`, at 48 kHz. In FaceTime, the microphone is the 2-channel one and the output is the 16-channel one.
-- Two more permissions for `~/.local/opt/heyboss/heyboss`: Accessibility, to press the call buttons, and Microphone.
-- Your own keys, kept in the macOS keychain, never in a file: `security add-generic-password -a "$USER" -s heyboss-mistral -w` for listening, and the same with `heyboss-elevenlabs` for the voice. Both are optional: without them, Whisper listens and macOS speaks, slower and plainer.
+[call-me](https://github.com/ZeframLou/call-me) rings a real phone number through Twilio or Telnyx: pick it if you are not on a Mac. [mac-picks-up](https://github.com/kakarot0105/mac-picks-up) also uses FaceTime, with a separate voice assistant that drives Claude Code. heyboss keeps you in the session itself, and adds iMessage.
 
-If you share your screen or use AirPlay, allow notifications while doing so (System Settings > Notifications), or incoming calls stay invisible.
+## Contribute
 
-What leaves your Mac: your voice goes to Mistral while you speak, and the agent's sentences go to ElevenLabs. Silence is not sent. The answers themselves come from your agent, on your subscription.
+New FaceTime languages, other voices, other agents: [CONTRIBUTING.md](CONTRIBUTING.md) says where each one plugs in. Most of the code can be tested without a phone. If the install breaks on your Mac, that is worth [an issue](https://github.com/rayanhanader/heyboss/issues) too.
 
-| Key | Meaning |
-|---|---|
-| `mistral_ear` | Mistral model that listens, for instance `voxtral-mini-transcribe-realtime-3-1` |
-| `vocabulary` | Names and words to recognise |
-| `eleven_voice`, `eleven_model` | ElevenLabs voice |
-| `mistral_voice`, `mac_voice` | A Mistral or macOS voice instead. The macOS one also takes over when a service fails |
-| `voice_speed`, `voice_pitch` | 1.3 is faster, 0.93 slightly deeper |
-| `answer_in` | Language of the answers, such as `English`. By default, the one you speak |
-| `call_model` | Claude model used during calls only. A fast one makes the conversation more natural |
-| `thinking_words`, `listening_words` | Short takes said while the agent prepares its answer, after a question or anything else. With ElevenLabs, `[quick breath in] Uh, so...` is a real breath |
-| `fillers` | Said when an answer takes very long |
-| `away_words` | When you have asked the agent to wait: said after a minute, then before hanging up a minute later |
-| `answer_calls_from` | Your name exactly as FaceTime shows it. Only that caller is picked up, and only for audio. Nobody is when it is missing |
-| `greeting` | Said at once when you call |
-| `record_calls` | Keeps your side of the calls on disk. Off by default |
+If heyboss saved you a trip back to your desk, a ⭐ helps others find it.
 
-A long conversation makes the agent slower to answer. With the mod's option `compact_at`, its session is compacted when idle and that full, in percent: 20 works well with a context window of a million tokens.
-
-## Development
-
-`cargo test` sends no real message, and `claude plugin test mod/heyboss-inbox` checks the mod. `src/core.rs` holds the behaviour and knows nothing about macOS; `src/imessage.rs` reads and sends; `src/service.rs` runs in the background.
+[MIT](LICENSE)

@@ -7,8 +7,8 @@
     "session": {
       "type": "string",
       "title": "Session name",
-      "description": "Only the session with this name receives the messages.",
-      "default": "ORCHESTRATOR"
+      "description": "The one session that receives your messages and calls. Name yours with /rename.",
+      "default": "main"
     },
     "compact_at": {
       "type": "number",
@@ -16,5 +16,6 @@
       "description": "Compacts that session when it is idle and its context window is this full, in percent, so that it answers faster on the phone. 0 never does.",
       "default": 0
     }
-  }
+  },
+  "repository": "https://github.com/rayanhanader/heyboss"
 }

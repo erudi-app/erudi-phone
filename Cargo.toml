@@ -3,7 +3,8 @@ name = "heyboss"
 version = "0.4.0"
 edition = "2024"
 license = "MIT"
-description = "Lets a coding agent reach its owner over iMessage and get the replies as they arrive."
+repository = "https://github.com/rayanhanader/heyboss"
+description = "Lets a coding agent reach its owner over iMessage or by phone, and get the replies as they arrive."
 
 [dependencies]
 accessibility-sys = "0.2"

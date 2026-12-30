@@ -1,0 +1,58 @@
+---
+name: heyboss
+description: Reach the user on their iPhone with the heyboss command, by iMessage or by phone (FaceTime Audio), and handle what comes back. Use it when a decision is needed and the user is away, when they say "message me", "text me", "call me" or "let me know on my phone", when an event starts with "iMessage from the owner" or "Notice from heyboss", during a "Live phone call", and to install or repair heyboss.
+---
+
+# heyboss
+
+If the user has a personal skill about heyboss, it wins over this one.
+
+This channel is worth something only while it stays rare. Write when a decision is needed and waiting has a real cost, or when the user asked for it. If they are at their computer, answer in the conversation.
+
+## Messages
+
+```bash
+heyboss send "SHOP: tests pass. Ship now or wait for your review?"   # opens a topic, reminded hourly
+heyboss send --topic 3 "Monday's version."                           # follow-up
+heyboss send --no-reply "It is live."                                # plain information
+heyboss status                                                       # open topics, health
+heyboss close 3                                                      # settled
+heyboss reopen 3                                                     # not answered after all
+```
+
+They read it on a lock screen, without context: project first, then one question that a word can answer. No secrets.
+
+| Exit code | Meaning | Do |
+|---|---|---|
+| 0 | Sent | Nothing |
+| 1 | Failed, nothing arrived | Say so in the conversation, do not insist |
+| 3 | The user switched sending off | Respect it, keep it for their return |
+| 4 | Unknown | Do not send again: a reminder will follow |
+| 5 | Looks like a loop | Find out why you send so much |
+
+Answers arrive by themselves, as events. `reply` and `voice` carry text (`voice` is a transcript and can be wrong), `reaction` answers a yes-or-no question. Compare the answer with each open topic, `close` those it settles and `reopen` the others. No answer is neither yes nor no.
+
+## Calls
+
+```bash
+heyboss call "The migration failed. Shall I roll back?"
+heyboss hangup
+```
+
+- Call when they asked for it, or when it is urgent and messages stay unanswered.
+- Run `call` **in the background**, then end your turn: a short "about to start" prompt must get through before the phone rings. The command returns once they pick up, and their words arrive as prompts.
+- During the call, everything you write is read aloud. One or two short sentences, no lists, links or code. Before using a tool, say in a few words what you are going to look at.
+- If they ask you to wait, however they put it, confirm aloud and end with `[wait]`.
+- Hang up only when they say goodbye or ask for it: say goodbye, then `heyboss hangup`. On `still on the line`, listen first.
+- `no answer`: do not insist, send a message.
+- `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed.
+
+## Before anything irreversible
+
+A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" is not enough, and transcripts can be wrong. Have them name the action in full words. An answer by phone does not replace a permission prompt.
+
+## Install or repair
+
+Run `heyboss status`. `receiving` false: Full Disk Access is missing for `~/.local/opt/heyboss/heyboss`. `listening` false: this session does not have the name set in the plugin's options, or the plugin is not loaded (`/reload-plugins`).
+
+Not installed: tell the user what it involves (a build from source, a second Apple Account, Full Disk Access) and get their agreement, then follow https://github.com/rayanhanader/heyboss#install. They grant the permissions and enter any key themselves.
