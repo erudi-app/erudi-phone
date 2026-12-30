@@ -5,7 +5,7 @@ use crate::conversation::Tools;
 use crate::ear::{Level, RATE, for_recognition};
 use crate::live::Live;
 use crate::recognizer::{Recognizer, wav};
-use crate::speaker::{Voice, mistral_key};
+use crate::speaker::{Voice, mistral_key, small_words};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -75,7 +75,7 @@ impl CallTools {
     pub fn prepare(self: &Arc<Self>, opening: &str) {
         let (this, opening) = (self.clone(), opening.trim().to_string());
         std::thread::spawn(move || {
-            let words = [&this.config.thinking_words, &this.config.listening_words, &this.config.waiting_words];
+            let words = [&this.config.thinking_words, &this.config.listening_words];
             // One after the other: the service only takes a few requests at a time.
             let fetched: usize = std::iter::once(&opening).chain(words.into_iter().flatten()).filter(|t| !t.is_empty()).map(|t| this.keep(t) as usize).sum();
             if fetched == 0 {
@@ -182,19 +182,17 @@ impl Tools for CallTools {
     }
 
     /// Never after a word or two: there is nothing to think about.
-    fn aside(&self, said: &str, nth: usize) -> Option<(String, Vec<f32>)> {
+    fn aside(&self, said: &str) -> Option<(String, Vec<f32>)> {
         if said.split_whitespace().count() < 3 {
             return None;
         }
-        let words = match nth {
-            0 if said.trim_end().ends_with('?') => &self.config.thinking_words,
-            0 => &self.config.listening_words,
-            _ => &self.config.waiting_words,
-        };
+        let words = if said.trim_end().ends_with('?') { &self.config.thinking_words } else { &self.config.listening_words };
         // Each list in turn, so that the same word never comes twice in a row.
         let word = words.get(self.asides.fetch_add(1, Ordering::Relaxed) % words.len().max(1))?;
         let sound = self.prepared.lock().unwrap().get(word.as_str()).cloned()?;
-        Some((word.clone(), sound))
+        // Without its directions to the voice: "[inhales]".
+        let (breath, text) = word.trim().strip_prefix('[').and_then(|w| w.split_once(']')).map_or((false, word.trim()), |(_, text)| (true, text.trim()));
+        Some((text.into(), small_words(sound, breath)))
     }
 
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {

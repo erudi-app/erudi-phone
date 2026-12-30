@@ -230,7 +230,30 @@ struct Piece {
     /// Silence at the end so far: played if more sound follows, shortened if this is the end.
     quiet: Vec<f32>,
     played: usize,
+    /// Samples of silence just played.
+    pause: usize,
     complete: bool,
+}
+
+/// A pause between two small words: the answer can take over there.
+const BETWEEN_WORDS: usize = crate::ear::RATE / 10;
+
+/// A recorded take, ready to follow the owner's last word: no silence before it, and a breath one can hear.
+/// The voice service gives breaths 15 dB below the voice, which is lost on a phone line.
+pub fn small_words(mut samples: Vec<f32>, breath: bool) -> Vec<f32> {
+    let begins = samples.iter().position(|s| s.abs() >= SILENT / 2.0).unwrap_or(0);
+    samples.drain(..begins);
+    if breath {
+        let mut quiet = 0;
+        let end = samples.iter().position(|s| { quiet = if s.abs() < SILENT / 2.0 { quiet + 1 } else { 0 }; quiet >= BETWEEN_WORDS }).unwrap_or(0);
+        let peak = |part: &[f32]| part.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        let (its, voice) = (peak(&samples[..end]), peak(&samples[end..]));
+        if its > 0.0 {
+            let louder = (voice * 0.3 / its).clamp(1.0, 4.0);
+            samples[..end].iter_mut().for_each(|s| *s *= louder);
+        }
+    }
+    samples
 }
 
 /// Below this there is no voice.
@@ -285,14 +308,14 @@ impl Player {
     /// The next thing to be said. Its sound is added under the number returned.
     pub fn announce(&self, text: &str) -> u64 {
         let id = self.last.fetch_add(1, Ordering::Relaxed);
-        self.pieces.lock().unwrap().push_back(Piece { id, text: text.into(), aside: false, samples: VecDeque::new(), quiet: Vec::new(), played: 0, complete: false });
+        self.pieces.lock().unwrap().push_back(Piece { id, text: text.into(), aside: false, samples: VecDeque::new(), quiet: Vec::new(), played: 0, pause: 0, complete: false });
         id
     }
 
     /// Something small, ready to be played at once.
     pub fn aside(&self, samples: Vec<f32>) {
         let id = self.last.fetch_add(1, Ordering::Relaxed);
-        self.pieces.lock().unwrap().push_back(Piece { id, text: String::new(), aside: true, samples: samples.into(), quiet: Vec::new(), played: 0, complete: true });
+        self.pieces.lock().unwrap().push_back(Piece { id, text: String::new(), aside: true, samples: samples.into(), quiet: Vec::new(), played: 0, pause: 0, complete: true });
     }
 
     /// Something that matters is being said, or about to be.
@@ -339,6 +362,9 @@ impl Player {
         let mut fading = self.fading.lock().unwrap();
         let mut volume = self.volume.lock().unwrap();
         for frame in out.chunks_mut(channels) {
+            if pieces.front().is_some_and(|p| p.aside && p.pause >= BETWEEN_WORDS) && pieces.get(1).is_some_and(|p| !p.samples.is_empty()) {
+                pieces.pop_front();
+            }
             while pieces.front().is_some_and(|p| p.samples.is_empty() && p.complete) {
                 let done = pieces.pop_front().unwrap();
                 if done.played > 0 && !done.aside {
@@ -348,6 +374,7 @@ impl Player {
             let sample = pieces.front_mut().and_then(|p| {
                 let s = p.samples.pop_front();
                 p.played += s.is_some() as usize;
+                p.pause = if s.is_some_and(|s| s.abs() < SILENT) { p.pause + 1 } else { 0 };
                 s
             });
             volume.0 += (if self.lowered.load(Ordering::Relaxed) { LOW } else { 1.0 } - volume.0) * 0.001;
@@ -489,6 +516,15 @@ mod tests {
         p.fill(&mut vec![0.0; 40_000], 1);
         assert!(p.busy() && !p.answering() && !p.noticed());
         assert!(p.cut().is_empty() && p.take_said().is_empty());
+    }
+
+    #[test]
+    fn a_breath_is_made_audible_and_nothing_comes_before_it() {
+        let take = [vec![0.0; 9600], vec![0.02; 9600], vec![0.0; 9600], vec![0.4; 9600]].concat();
+        let ready = small_words(take.clone(), true);
+        assert_eq!(ready.len(), take.len() - 9600);
+        assert!((ready[0] - 0.08).abs() < 0.001 && ready[ready.len() - 1] == 0.4);
+        assert_eq!(small_words(take, false)[0], 0.02);
     }
 
     #[test]

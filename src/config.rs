@@ -38,13 +38,12 @@ pub struct Config {
     pub eleven_model: Option<String>,
     /// Language of the answers, in English ("English", "French"). By default, the one the owner speaks.
     pub answer_in: Option<String>,
-    /// Said when an answer takes 8, 20, then 45 seconds.
+    /// Said when an answer is still not there after 3, 15, then 40 seconds of silence.
     pub fillers: Option<Vec<String>>,
-    /// Small words said at once while the agent thinks, after a question and after anything else.
+    /// Said at once while the agent thinks, after a question and after anything else. Each one is a whole take:
+    /// "[inhales] Ah, well... so, uh...". It stops at its next pause when the answer is ready.
     pub thinking_words: Vec<String>,
     pub listening_words: Vec<String>,
-    /// The next ones, if the answer is still not there.
-    pub waiting_words: Vec<String>,
     /// Model used during calls only: a faster one makes the conversation more natural.
     pub call_model: Option<String>,
     /// Said before hanging up when the agent has gone.

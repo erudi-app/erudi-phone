@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// Said when the agent has been silent for that long. It is asked to announce its own searches: this is the safety net.
-const FILLERS_AFTER: [f32; 3] = [8.0, 20.0, 45.0];
+/// Counted from the last sound: the small words have been said by then.
+const FILLERS_AFTER: [f32; 3] = [3.0, 15.0, 40.0];
 const FILLERS: [&str; 3] = ["One moment, let me check.", "Still looking.", "Still here, this is taking a while."];
 
 /// Words of someone who listens, not of someone who wants to speak.
@@ -19,12 +20,11 @@ fn only_listening(text: &str) -> bool {
     words.peek().is_some() && words.all(|w| matches!(w, "ok" | "okay" | "ah" | "hum" | "hein") || w.chars().all(|c| matches!(c, 'm' | 'h')))
 }
 
-/// Enough to cover a slow answer; beyond, it would sound like a tic.
-const MAX_ASIDES: usize = 3;
-const BETWEEN_ASIDES: Duration = Duration::from_millis(650);
-
 /// Half a second: enough when the sentence sounds finished.
 const PATIENCE: Duration = Duration::from_millis(480);
+
+/// A breath is taken by then when the sentence sounds finished, even if it is not certain yet: it disturbs nobody if they go on.
+const BREATHES_IN: Duration = Duration::from_millis(300);
 
 /// Has the owner finished? `ended` is what the voice and the meaning say (nothing when unknown), the final mark is a second opinion.
 /// A mistake is cheap: nothing is heard of the answer for another second, and if they go on the pieces are put back together.
@@ -67,8 +67,8 @@ pub trait Tools: Send + Sync {
         None
     }
     fn next_turn(&self) {}
-    /// A small word to fill the wait, with its sound. `nth` counts from 0 since the owner stopped.
-    fn aside(&self, _said: &str, _nth: usize) -> Option<(String, Vec<f32>)> {
+    /// What to say while the agent thinks: one take, long enough for most answers, which stops at a pause when the answer is there.
+    fn aside(&self, _said: &str) -> Option<(String, Vec<f32>)> {
         None
     }
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()>;
@@ -96,7 +96,8 @@ struct Turn {
     waiting: VecDeque<String>,
     asked_at: Option<Instant>,
     fillers: usize,
-    asides: usize,
+    /// Small words that have begun before it was certain that the owner had finished.
+    begun: Option<String>,
     sentences: Sentences,
     /// While the owner talks: what they have not heard, including what the agent is still writing.
     held: Option<Vec<String>>,
@@ -125,7 +126,7 @@ impl Conversation {
     /// `tell` passes the owner's words to the agent.
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, fillers: Option<Vec<String>>, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<()>();
-        let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, asides: 0, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
+        let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, begun: None, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
         let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), fillers: fillers.unwrap_or_else(|| FILLERS.map(String::from).to_vec()), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
@@ -146,7 +147,7 @@ impl Conversation {
             if turn.waiting.is_empty() {
                 return;
             }
-            let nothing_playing = !self.player.busy();
+            let nothing_playing = !self.player.answering(); // small words give way
             let soon_silent = self.player.left().is_some_and(|seconds| seconds < 1.2);
             let much = turn.waiting.iter().map(String::len).sum::<usize>() > 200;
             if !(nothing_playing || soon_silent || turn.written || much) {
@@ -250,10 +251,13 @@ impl Conversation {
                                 text = Some(ready.take().and_then(|r| r.join().ok()).flatten());
                             }
                             if let Some(words) = &text
-                                && has_finished(words.as_deref(), self.tools.ended(), quiet)
                             {
-                                ear.finish();
-                                self.turn_over(text.take().flatten(), ear.voiced());
+                                if has_finished(words.as_deref(), self.tools.ended(), quiet) {
+                                    ear.finish();
+                                    self.turn_over(text.take().flatten(), ear.voiced());
+                                } else if let Some(words) = words.as_deref().filter(|w| quiet >= BREATHES_IN && finished(w)) {
+                                    self.breathe_in(words);
+                                }
                             }
                         }
                         Heard::End => {
@@ -280,11 +284,26 @@ impl Conversation {
     fn may_interrupt(&self) {
         let mut turn = self.turn.lock().unwrap();
         turn.talking = true;
+        if turn.begun.take().is_some() {
+            self.player.cut(); // they were not done
+        }
         if turn.done && turn.waiting.is_empty() && !self.player.busy() {
             drop(turn);
             self.interrupted();
         } else {
             self.player.lower(true);
+        }
+    }
+
+    /// Only when the floor was the owner's: nothing else is being said.
+    fn breathe_in(&self, said: &str) {
+        let mut turn = self.turn.lock().unwrap();
+        if turn.held.is_none() || turn.begun.is_some() || self.player.busy() || self.opening.lock().unwrap().is_some() {
+            return;
+        }
+        if let Some((words, sound)) = self.tools.aside(said) {
+            self.player.aside(sound);
+            turn.begun = Some(words);
         }
     }
 
@@ -336,6 +355,7 @@ impl Conversation {
         let mut turn = self.turn.lock().unwrap();
         let text = text.trim();
         let held = turn.held.take().unwrap_or_default();
+        let begun = turn.begun.take();
         if (!held.is_empty() || !turn.done) && !unreadable && (text.is_empty() || only_listening(text)) {
             // A noise, or "ok": go on where it stopped.
             if !text.is_empty() {
@@ -389,11 +409,12 @@ impl Conversation {
         turn.asked_at = Some(Instant::now());
         turn.fillers = 0;
         *self.clock.lock().unwrap() = Some(Instant::now());
-        turn.asides = 0;
-        if let Some((word, sound)) = self.tools.aside(text, 0) {
+        let small = begun.or_else(|| self.tools.aside(text).map(|(small, sound)| {
             self.player.aside(sound);
-            turn.asides = 1;
-            words["just_said"] = word.into();
+            small
+        }));
+        if let Some(small) = small {
+            words["just_said"] = small.into();
         }
         drop(turn); // whatever `tell` waits for must not stop the conversation
         (self.tell)(words);
@@ -405,14 +426,6 @@ impl Conversation {
         let (Some(since), None, false) = (turn.asked_at, &turn.held, turn.talking) else { return };
         if self.player.busy() || !turn.waiting.is_empty() {
             turn.asked_at = Some(Instant::now()); // the silence has not begun
-            return;
-        }
-        // Until the answer begins, small words follow each other, at the pace of someone thinking aloud.
-        if (1..=MAX_ASIDES).contains(&turn.asides) && since.elapsed() >= BETWEEN_ASIDES {
-            if let Some((_, sound)) = self.tools.aside(&turn.said, turn.asides) {
-                self.player.aside(sound);
-            }
-            turn.asides += 1;
             return;
         }
         if let (Some(after), Some(text)) = (FILLERS_AFTER.get(turn.fillers), self.fillers.get(turn.fillers))
@@ -477,8 +490,9 @@ mod tests {
     /// Recognition returns the next prepared text; one word is one tenth of a second of sound.
     struct Fake(Mutex<Vec<&'static str>>);
     impl Tools for Fake {
-        fn aside(&self, said: &str, nth: usize) -> Option<(String, Vec<f32>)> {
-            said.contains("réfléchis").then(|| (format!("Hmm {nth}"), vec![0.25; RATE / 10]))
+        fn aside(&self, said: &str) -> Option<(String, Vec<f32>)> {
+            // Three words of 0.3 s, with pauses of 0.2 s.
+            said.contains("réfléchis").then(|| ("Ah, well, so".into(), [vec![0.25; RATE * 3 / 10], vec![0.0; RATE / 5]].concat().repeat(3)))
         }
         fn recognize(&self, _: &[f32]) -> Result<String> {
             let text = self.0.lock().unwrap().first().copied().unwrap_or_default();
@@ -785,24 +799,37 @@ mod tests {
     }
 
     #[test]
-    fn small_words_follow_each_other_until_the_answer() {
+    fn small_words_are_said_once_and_stop_at_a_pause_for_the_answer() {
         let c = call("Hi.");
         asked(&c);
         c.owner("Et là, réfléchis bien.");
         let told = c.told(2);
-        assert_eq!(told["just_said"], "Hmm 0", "even when it goes on from before");
+        assert_eq!(told["just_said"], "Ah, well, so", "even when it goes on from before");
         assert!(c.talk.player.busy() && !c.talk.player.answering());
-        c.hear(300);
-        assert!(!c.talk.player.busy());
-        until(|| c.talk.player.busy()); // the second one, a little later
-        assert!(!c.talk.player.answering());
-        c.hear(300);
+        c.hear(100);
         c.agent(told["answer"].as_u64().unwrap(), "Voilà. ");
         until(|| c.talk.player.answering());
-        std::thread::sleep(Duration::from_millis(900));
-        c.hear(1000);
-        assert!(!c.talk.player.busy(), "none after the answer has begun");
-        assert!(c.talk.transcript().iter().all(|l| !l.to_string().contains("Hmm")));
+        std::thread::sleep(Duration::from_millis(50));
+        c.hear(500); // the end of the first word, a short pause, then the answer: not the two other words
+        c.hear(300);
+        assert!(!c.talk.player.busy());
+        assert!(c.talk.transcript().iter().all(|l| !l.to_string().contains("Ah, well")));
+    }
+
+    #[test]
+    fn a_breath_taken_too_early_stops_when_the_owner_goes_on() {
+        let c = call("Hi.");
+        asked(&c);
+        *c.tools.0.lock().unwrap() = vec!["Bon, réfléchis bien."];
+        c.sound(700, 0.004);
+        until(|| c.talk.turn.lock().unwrap().held.is_some());
+        c.talk.breathe_in("Bon, réfléchis bien.");
+        assert!(c.talk.player.busy());
+        c.talk.may_interrupt();
+        assert!(!c.talk.player.busy());
+        c.sound(1000, 0.0);
+        assert_eq!(c.told(2)["just_said"], "Ah, well, so");
+        assert!(c.talk.player.busy());
     }
 
     #[test]
