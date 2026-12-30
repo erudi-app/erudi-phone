@@ -19,6 +19,20 @@ fn only_listening(text: &str) -> bool {
     words.peek().is_some() && words.all(|w| matches!(w, "ok" | "okay" | "ah" | "hum" | "hein") || w.chars().all(|c| matches!(c, 'm' | 'h')))
 }
 
+/// Half a second: enough when the sentence sounds finished.
+const PATIENCE: Duration = Duration::from_millis(480);
+
+/// Has the owner finished? `ended` is what the voice and the meaning say (nothing when unknown), the final mark is a second opinion.
+/// A mistake is cheap: nothing is heard of the answer for another second, and if they go on the pieces are put back together.
+fn has_finished(words: Option<&str>, ended: Option<bool>, quiet: Duration) -> bool {
+    match (words, ended) {
+        (None, _) => true,
+        (_, Some(true)) => true,
+        (Some(words), None) => quiet >= PATIENCE && finished(words),
+        (Some(words), Some(false)) => quiet >= PATIENCE * 2 && finished(words),
+    }
+}
+
 /// Seen on real calls: when the owner stops in the middle of a sentence, the transcript has no final mark.
 fn finished(text: &str) -> bool {
     let text = text.trim_end_matches(['"', '»', ' ', '\u{a0}']);
@@ -44,7 +58,15 @@ pub trait Tools: Send + Sync {
     fn hear(&self, _samples: &[f32]) {}
     /// Text of the turn so far, given whole.
     fn recognize(&self, turn: &[f32]) -> Result<String>;
+    /// Whether the owner sounds done with their sentence, when that is known.
+    fn ended(&self) -> Option<bool> {
+        None
+    }
     fn next_turn(&self) {}
+    /// A small word to fill the wait, with its sound. Not every time.
+    fn aside(&self, _said: &str) -> Option<(String, Vec<f32>)> {
+        None
+    }
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()>;
 }
 
@@ -195,8 +217,8 @@ impl Conversation {
     pub fn listen(&self, heard: &mpsc::Receiver<Vec<f32>>, over: impl Fn() -> bool) {
         let mut ear = Ear::default();
         let mut ready: Option<std::thread::JoinHandle<Option<String>>> = None;
-        // Nothing when it could not be recognised, which is not the same as nothing said.
-        let mut text = Some(String::new());
+        // The words, once there are some. Inside, nothing when they could not be recognised.
+        let mut text: Option<Option<String>> = None;
         while !over() {
             let samples = match heard.recv_timeout(Duration::from_millis(200)) {
                 Ok(samples) => samples,
@@ -213,20 +235,26 @@ impl Conversation {
                         // Transcribed during the pause: when it turns out to be the end, the text is already there.
                         Heard::Pause(speech) => {
                             let tools = self.tools.clone();
+                            text = None;
                             ready = Some(std::thread::spawn(move || tools.recognize(&speech).inspect_err(|e| eprintln!("recognition: {e:#}")).ok()));
                         }
-                        Heard::Silence => {
-                            text = ready.take().and_then(|r| r.join().ok()).flatten();
-                            if text.as_deref().is_none_or(finished) {
+                        Heard::Silence(quiet) => {
+                            // The words are usually there; past half a second, they are waited for.
+                            if ready.as_ref().is_some_and(|r| r.is_finished() || quiet >= PATIENCE) {
+                                text = Some(ready.take().and_then(|r| r.join().ok()).flatten());
+                            }
+                            if let Some(words) = &text
+                                && has_finished(words.as_deref(), self.tools.ended(), quiet)
+                            {
                                 ear.finish();
-                                self.turn_over(text.take(), ear.voiced());
+                                self.turn_over(text.take().flatten(), ear.voiced());
                             }
                         }
                         Heard::End => {
                             if let Some(last) = ready.take() {
-                                text = last.join().ok().flatten();
+                                text = Some(last.join().ok().flatten());
                             }
-                            self.turn_over(text.take(), ear.voiced());
+                            self.turn_over(text.take().flatten(), ear.voiced());
                         }
                     }
                 }
@@ -266,7 +294,7 @@ impl Conversation {
             // Or a short answer to a question that has just ended, or one more word while the agent is thinking.
             let (idle, done) = {
                 let turn = self.turn.lock().unwrap();
-                (turn.waiting.is_empty() && !self.player.busy(), turn.done)
+                (turn.waiting.is_empty() && !self.player.answering(), turn.done)
             };
             let meant = !text.trim().is_empty() && !murmur(text) && (done || !only_listening(text));
             if wants_silence(text) || text.split_whitespace().count() > 2 || (idle && meant) {
@@ -355,6 +383,12 @@ impl Conversation {
         turn.asked_at = Some(Instant::now());
         turn.fillers = 0;
         *self.clock.lock().unwrap() = Some(Instant::now());
+        if words["continued"].is_null()
+            && let Some((word, sound)) = self.tools.aside(text)
+        {
+            self.player.aside(sound);
+            words["just_said"] = word.into();
+        }
         drop(turn); // whatever `tell` waits for must not stop the conversation
         (self.tell)(words);
     }
@@ -741,6 +775,15 @@ mod tests {
         c.sound(200, 0.004);
         c.sound(1000, 0.0);
         assert_eq!(c.told(2)["said"], "Raconte. Demain.");
+    }
+
+    #[test]
+    fn the_voice_and_the_final_mark_both_count() {
+        let ms = Duration::from_millis;
+        assert!(has_finished(Some("Vas-y"), Some(true), ms(320)), "sounds finished, whatever the mark");
+        assert!(!has_finished(Some("J'ai peur."), Some(false), ms(500)) && has_finished(Some("J'ai peur."), Some(false), ms(960)), "sounds unfinished: a little longer");
+        assert!(!has_finished(Some("Allô ?"), None, ms(320)) && has_finished(Some("Allô ?"), None, ms(480)), "too short to tell");
+        assert!(!has_finished(Some("c'est juste que"), Some(false), ms(2000)));
     }
 
     #[test]

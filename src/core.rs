@@ -100,6 +100,7 @@ pub struct Core {
     receiving: AtomicBool,
     listening: AtomicBool,
     calling: AtomicBool,
+    ready: AtomicBool,
     /// What happens during a call goes straight to the listener and is not kept.
     live: Mutex<VecDeque<Value>>,
     live_changed: Condvar,
@@ -174,7 +175,7 @@ impl Core {
         // Whatever was leaving when the program stopped has an unknown outcome.
         db.execute("UPDATE sends SET state='uncertain' WHERE state='sending'", [])?;
         Ok(Self { db: Mutex::new(db), changed: Condvar::new(), sending: Mutex::new(()), phone, host, sender, account, reminder,
-            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), live: Mutex::default(), live_changed: Condvar::new(), call: Mutex::default() })
+            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), ready: AtomicBool::new(false), live: Mutex::default(), live_changed: Condvar::new(), call: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -581,6 +582,20 @@ impl Core {
         }
         self.calling.store(call.is_some(), Ordering::SeqCst);
         *self.call.lock().unwrap() = call;
+    }
+
+    /// The agent's side has loaded what it needs for the call.
+    pub fn agent_ready(&self) {
+        self.ready.store(true, Ordering::SeqCst);
+    }
+
+    pub fn wait_for_agent(&self, limit: Duration) {
+        self.ready.store(false, Ordering::SeqCst);
+        let start = std::time::Instant::now();
+        while !self.ready.load(Ordering::SeqCst) && start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        eprintln!("agent ready after {:.1} s", start.elapsed().as_secs_f32());
     }
 
     pub fn has_listener(&self) -> bool {

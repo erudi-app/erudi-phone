@@ -224,6 +224,8 @@ impl Pcm24 {
 struct Piece {
     id: u64,
     text: String,
+    /// "Right", "Hmm": said to fill the wait, it is not an answer.
+    aside: bool,
     samples: VecDeque<f32>,
     /// Silence at the end so far: played if more sound follows, shortened if this is the end.
     quiet: Vec<f32>,
@@ -283,8 +285,19 @@ impl Player {
     /// The next thing to be said. Its sound is added under the number returned.
     pub fn announce(&self, text: &str) -> u64 {
         let id = self.last.fetch_add(1, Ordering::Relaxed);
-        self.pieces.lock().unwrap().push_back(Piece { id, text: text.into(), samples: VecDeque::new(), quiet: Vec::new(), played: 0, complete: false });
+        self.pieces.lock().unwrap().push_back(Piece { id, text: text.into(), aside: false, samples: VecDeque::new(), quiet: Vec::new(), played: 0, complete: false });
         id
+    }
+
+    /// Something small, ready to be played at once.
+    pub fn aside(&self, samples: Vec<f32>) {
+        let id = self.last.fetch_add(1, Ordering::Relaxed);
+        self.pieces.lock().unwrap().push_back(Piece { id, text: String::new(), aside: true, samples: samples.into(), quiet: Vec::new(), played: 0, complete: true });
+    }
+
+    /// Something that matters is being said, or about to be.
+    pub fn answering(&self) -> bool {
+        self.pieces.lock().unwrap().iter().any(|p| !p.aside)
     }
 
     /// False when it was cut meanwhile.
@@ -328,7 +341,7 @@ impl Player {
         for frame in out.chunks_mut(channels) {
             while pieces.front().is_some_and(|p| p.samples.is_empty() && p.complete) {
                 let done = pieces.pop_front().unwrap();
-                if done.played > 0 {
+                if done.played > 0 && !done.aside {
                     self.said.lock().unwrap().push(done.text);
                 }
             }
@@ -349,7 +362,7 @@ impl Player {
 
     /// Enough of the current sentence has been played for the owner to have noticed it.
     pub fn noticed(&self) -> bool {
-        self.pieces.lock().unwrap().front().is_some_and(|p| p.played > crate::ear::RATE * 2 / 5)
+        self.pieces.lock().unwrap().front().is_some_and(|p| !p.aside && p.played > crate::ear::RATE * 2 / 5)
     }
 
     pub fn busy(&self) -> bool {
@@ -467,6 +480,15 @@ mod tests {
         p.complete(id);
         p.fill(&mut vec![0.0; 36_000], 1);
         assert_eq!((p.cut(), p.take_said()), (vec!["Quatre cinq six.".to_string()], vec!["Un deux trois.".to_string()]));
+    }
+
+    #[test]
+    fn an_aside_is_not_an_answer() {
+        let p = Player::default();
+        p.aside(vec![0.5; 48_000]);
+        p.fill(&mut vec![0.0; 40_000], 1);
+        assert!(p.busy() && !p.answering() && !p.noticed());
+        assert!(p.cut().is_empty() && p.take_said().is_empty());
     }
 
     #[test]

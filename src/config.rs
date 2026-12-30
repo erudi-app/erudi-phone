@@ -40,6 +40,11 @@ pub struct Config {
     pub answer_in: Option<String>,
     /// Said when an answer takes 8, 20, then 45 seconds.
     pub fillers: Option<Vec<String>>,
+    /// Small words said at once while the agent thinks, after a question and after anything else.
+    pub thinking_words: Vec<String>,
+    pub listening_words: Vec<String>,
+    /// Model used during calls only: a faster one makes the conversation more natural.
+    pub call_model: Option<String>,
     /// Said before hanging up when the agent has gone.
     pub lost_agent: Option<String>,
     /// How expressive the Mistral voice is, from 1 to 4.

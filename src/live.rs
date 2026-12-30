@@ -23,6 +23,10 @@ struct Written {
     asked: u32,
     done: u32,
     broken: Option<String>,
+    /// What the model makes of the voice and of the words: is the owner done? Nothing before it has noticed them.
+    ended: Option<bool>,
+    #[cfg(test)]
+    turns: Vec<(Instant, String)>,
 }
 
 pub struct Live {
@@ -45,6 +49,8 @@ impl Live {
         tcp.set_write_timeout(Some(LIMIT))?;
         let (mut socket, _) = tungstenite::client_tls(request, tcp).map_err(|e| anyhow!("no connection to Mistral: {e}"))?;
         let mut session = json!({"audio_format": {"encoding": "pcm_s16le", "sample_rate": 16_000}, "target_streaming_delay_ms": delay});
+        // It would wait up to 3 s: our own limit comes first.
+        session["turn_detection"] = json!({"min_silence_ms": 300});
         if let Some(language) = language.filter(|l| *l != "auto") {
             session["language"] = language.into();
         }
@@ -101,8 +107,16 @@ impl Live {
 
     /// What comes next is another sentence.
     pub fn next_turn(&self) {
-        self.written.0.lock().unwrap().text.clear();
+        {
+            let mut written = self.written.0.lock().unwrap();
+            written.text.clear();
+            written.ended = None;
+        }
         self.send(json!({"type": "input_audio.flush"}));
+    }
+
+    pub fn ended(&self) -> Option<bool> {
+        self.written.0.lock().unwrap().ended
     }
 
     pub fn broken(&self) -> bool {
@@ -154,7 +168,14 @@ fn run(socket: &mut Socket, out: &mpsc::Receiver<Value>, written: &(Mutex<Writte
 
 impl Written {
     fn event(&mut self, event: &Value) -> Result<()> {
+        #[cfg(test)]
+        if let Some(turn) = event["type"].as_str().and_then(|t| t.strip_prefix("turn.")) {
+            self.turns.push((Instant::now(), turn.into()));
+        }
         match event["type"].as_str() {
+            Some("turn.start" | "turn.resume") => self.ended = Some(false),
+            // Without a beginning, this is about the previous turn.
+            Some("turn.end") => self.ended = self.ended.map(|_| true),
             Some("transcription.text.delta") => self.text.push_str(event["text"].as_str().unwrap_or_default()),
             Some("transcription.flush_done") => self.done += 1,
             Some("error") => bail!("{}", event["error"]),
@@ -175,7 +196,45 @@ mod tests {
             w.event(&e).unwrap();
         }
         assert_eq!((w.text.as_str(), w.done), ("Oui vas-y.", 1));
+        w.event(&json!({"type": "turn.end"})).unwrap();
+        assert_eq!(w.ended, None, "the end of the previous turn, come late");
+        for (kind, ended) in [("turn.start", false), ("turn.eager_end", false), ("turn.resume", false), ("turn.end", true)] {
+            w.event(&json!({"type": kind})).unwrap();
+            assert_eq!(w.ended, Some(ended), "{kind}");
+        }
         assert!(w.event(&json!({"type": "error", "error": {"message": "no"}})).is_err());
+    }
+
+    /// Real service: when does it think that the owner has finished? Files hold a sentence, then a long silence, then maybe the rest.
+    #[test]
+    #[ignore]
+    fn turn_events() {
+        let key = crate::speaker::mistral_key().unwrap();
+        let files = std::env::var("HEYBOSS_WAVS").unwrap();
+        let files: Vec<&str> = files.split(':').collect();
+        std::thread::scope(|s| {
+            for files in files.chunks(4) {
+                let key = &key;
+                s.spawn(move || for file in files {
+                    let live = Live::connect_with(key, "voxtral-mini-transcribe-realtime-3-1", Some("fr"), &[], 960).unwrap();
+                    let samples: Vec<i16> = hound::WavReader::open(file).unwrap().into_samples().map(Result::unwrap).collect();
+                    let quiet = samples.windows(8000).step_by(160).position(|w| w.iter().all(|x| x.abs() < 60)).unwrap() * 160;
+                    let start = Instant::now();
+                    let pause = start + Duration::from_millis(quiet as u64 / 16);
+                    let mut text = None;
+                    for (i, part) in samples[..(quiet + 16 * 3300).min(samples.len())].chunks(320).enumerate() {
+                        std::thread::sleep((start + Duration::from_millis(20 * i as u64)).saturating_duration_since(Instant::now()));
+                        live.hear(part);
+                        if i * 320 >= quiet + 3200 && text.is_none() {
+                            live.hurry();
+                            text = Some(live.text(Duration::from_secs(2)));
+                        }
+                    }
+                    let events = live.written.0.lock().unwrap().turns.iter().map(|(at, what)| format!("{what} {:+.2}", if *at > pause { (*at - pause).as_secs_f32() } else { -(pause - *at).as_secs_f32() })).collect::<Vec<_>>();
+                    println!("{} | {:?} | {}", file.rsplit('/').next().unwrap(), text.unwrap().unwrap_or_default(), events.join(", "));
+                });
+            }
+        });
     }
 
     /// Real service, real time: HEYBOSS_WAVS="a.wav:b.wav" (16 kHz mono) cargo test live_delay -- --ignored --nocapture

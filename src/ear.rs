@@ -1,5 +1,7 @@
 //! Decides when the other side starts talking, pauses, and has finished. Pure logic, no audio device.
 
+use std::time::Duration;
+
 /// Louder than this is speech. Seen on real calls: speech 0.0011 and more, line noise 0.0004 at most.
 const SPEECH: f32 = 0.0008;
 pub const RATE: usize = 48_000;
@@ -8,9 +10,8 @@ const FRAME: usize = RATE / 50; // 20 ms
 const START: usize = 6;
 /// A pause long enough to start transcribing, in case it is the end.
 const PAUSE: usize = 10;
-/// Silence after which a complete sentence is passed on. Short, because nothing is heard of the answer for another second or two:
-/// if the owner goes on in the meantime, the pieces are put back together.
-const SILENCE: usize = 24;
+/// From here on, whoever listens is asked at every frame whether the sentence sounds finished.
+const SILENCE: usize = 16;
 /// Silence that ends it anyway.
 const END: usize = 110;
 /// This much voice is someone who wants to speak, not an "ok" or a "hmm".
@@ -30,8 +31,8 @@ pub enum Heard {
     Pause(Vec<f32>),
     /// They have been talking for more than a word.
     Insists,
-    /// The turn is over if the sentence is complete: then `finish` must be called.
-    Silence,
+    /// Quiet for that long. If the sentence is complete, `finish` must be called.
+    Silence(Duration),
     /// The turn is over. Nothing was added since the last `Pause`.
     End,
 }
@@ -113,18 +114,18 @@ impl Ear {
                 self.breathless = 0;
                 Some(Heard::Pause(self.turn.clone()))
             }
-            SILENCE => Some(Heard::Silence),
             END => {
                 self.finish();
                 Some(Heard::End)
             }
+            quiet if quiet >= SILENCE => Some(Heard::Silence(Duration::from_millis(20 * quiet as u64))),
             _ => None,
         }
     }
 
     /// How long there has been a voice in this turn.
-    pub fn voiced(&self) -> std::time::Duration {
-        std::time::Duration::from_millis(20 * self.voiced as u64)
+    pub fn voiced(&self) -> Duration {
+        Duration::from_millis(20 * self.voiced as u64)
     }
 
     /// The turn that was going on, when the call ends in the middle of it.
@@ -174,7 +175,7 @@ mod tests {
         (0..RATE / 1000 * ms).map(|i| (i as f32 * 0.05).sin() * level).collect()
     }
     fn names(heard: &[Heard]) -> Vec<&'static str> {
-        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::Insists => Some("insists"), Heard::Silence => Some("silence"), Heard::End => Some("end"), Heard::Speech(_) => None }).collect()
+        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::Insists => Some("insists"), Heard::Silence(_) => Some("silence"), Heard::End => Some("end"), Heard::Speech(_) => None }).fold(Vec::new(), |mut all, name| { if all.last() != Some(&name) { all.push(name) } all })
     }
 
     #[test]
@@ -183,7 +184,7 @@ mod tests {
         let audio = [sound(500, 0.0), sound(600, 0.004), sound(400, 0.0), sound(600, 0.004), sound(1000, 0.0)].concat();
         // Fed in odd pieces, as an audio device does.
         let heard: Vec<Heard> = audio.chunks(501).flat_map(|c| ear.hear(c)).collect();
-        assert_eq!(names(&heard), ["start", "insists", "pause", "pause", "silence"]);
+        assert_eq!(names(&heard), ["start", "insists", "pause", "silence", "pause", "silence"]);
         let last = heard.iter().rposition(|h| matches!(h, Heard::Pause(_))).unwrap();
         let Heard::Pause(all) = &heard[last] else { unreachable!() };
         let live: Vec<f32> = heard[..last].iter().flat_map(|h| if let Heard::Speech(s) = h { s.clone() } else { vec![] }).collect();

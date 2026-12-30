@@ -37,6 +37,8 @@ pub struct CallTools {
     /// Sentences known in advance, already turned into sound.
     prepared: Mutex<HashMap<String, Vec<f32>>>,
     samples: AtomicUsize,
+    /// Questions and remarks answered so far, to vary the small words.
+    asides: AtomicUsize,
     /// Where this call is kept, and the number of the turn.
     kept: Option<PathBuf>,
     turn: AtomicUsize,
@@ -63,14 +65,21 @@ impl CallTools {
         let whisper = if live.is_none() { Some(Recognizer::start(config)?) } else { None };
         Ok(Self {
             config: config.clone(), voice: Voice::new(config)?, live: Mutex::new(live.map(Arc::new)), next: Arc::default(), connecting: Arc::default(),
-            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), prepared: Mutex::default(), samples: AtomicUsize::new(0),
+            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), prepared: Mutex::default(), asides: AtomicUsize::new(0), samples: AtomicUsize::new(0),
             kept: config.record_calls.then(folder).transpose()?, turn: AtomicUsize::new(0),
         })
     }
 
+    /// Small words: ready before they are needed.
+    pub fn prepare_asides(self: &Arc<Self>) {
+        for word in self.config.thinking_words.iter().chain(&self.config.listening_words) {
+            self.prepare(word, false);
+        }
+    }
+
     /// So that it can be said without any delay. Kept on disk from one call to the next.
-    /// It also wakes the voice up: one that has not been used for long takes ten seconds to answer.
-    pub fn prepare(self: &Arc<Self>, text: &str) {
+    /// With `wake`, it also wakes the voice up: one that has not been used for long takes ten seconds to answer.
+    pub fn prepare(self: &Arc<Self>, text: &str, wake: bool) {
         let (this, text) = (self.clone(), text.trim().to_string());
         if text.is_empty() {
             return;
@@ -86,6 +95,9 @@ impl CallTools {
             if let Some(bytes) = kept {
                 let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
                 this.prepared.lock().unwrap().insert(text.clone(), samples);
+            }
+            if known && !wake {
+                return;
             }
             let words = if known { "Yes." } else { &text };
             this.characters.fetch_add(words.len(), Ordering::Relaxed);
@@ -170,6 +182,25 @@ impl Tools for CallTools {
                 self.reconnect();
             }
         }
+    }
+
+    fn ended(&self) -> Option<bool> {
+        self.live.lock().unwrap().as_ref().and_then(|l| l.ended())
+    }
+
+    /// Two times out of three, and never after a word or two: a tic would be worse than a silence.
+    fn aside(&self, said: &str) -> Option<(String, Vec<f32>)> {
+        if said.split_whitespace().count() < 4 {
+            return None;
+        }
+        let words = if said.trim_end().ends_with('?') { &self.config.thinking_words } else { &self.config.listening_words };
+        let n = self.asides.fetch_add(1, Ordering::Relaxed);
+        if n % 3 == 2 || words.is_empty() {
+            return None;
+        }
+        let word = &words[n % words.len()];
+        let sound = self.prepared.lock().unwrap().get(word.as_str()).cloned()?;
+        Some((word.clone(), sound))
     }
 
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {

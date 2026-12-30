@@ -88,6 +88,9 @@ struct InCall(Arc<Core>);
 
 impl Drop for InCall {
     fn drop(&mut self) {
+        if self.0.call().is_none() {
+            self.0.say_live(json!({"call": "ended"})); // it never began
+        }
         self.0.set_call(None);
     }
 }
@@ -104,6 +107,11 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
         bail!("a call is already in progress");
     }
     let in_call = InCall(core.clone());
+    // Another model has to read the whole conversation once: that must not happen while the owner is waiting.
+    core.say_live(json!({"call": "preparing", "model": config.call_model}));
+    if by == "agent" && config.call_model.is_some() {
+        core.wait_for_agent(Duration::from_secs(45));
+    }
     let player = Arc::new(Player::default());
     let (tools, line) = if by == "owner" {
         // They are waiting: pick up first. What they say meanwhile is kept by the line.
@@ -117,14 +125,16 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
     } else {
         // They must not wait after "hello": everything is ready before it rings.
         let tools = Arc::new(CallTools::new(config)?);
-        tools.prepare(&opening);
+        tools.prepare(&opening, true);
+        tools.prepare_asides();
         let line = call::Line::open(player.clone())?;
         connect()?;
         while line.heard.try_recv().is_ok() {} // ringing is not speech
         (tools, line)
     };
     if by == "owner" {
-        tools.prepare(&opening);
+        tools.prepare(&opening, true);
+        tools.prepare_asides();
     }
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, config.fillers.clone(), Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
@@ -167,7 +177,11 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
 /// The agent's words, line by line, while they are being written.
 fn relay(core: &Core, lines: impl BufRead) {
     for line in lines.lines().map_while(Result::ok) {
-        let (Ok(value), Some(talk)) = (serde_json::from_str::<Value>(&line), core.call()) else { continue };
+        let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
+        if value["ready"] == true {
+            core.agent_ready();
+        }
+        let Some(talk) = core.call().filter(|_| value["answer"].is_u64()) else { continue };
         let answer = value["answer"].as_u64().unwrap_or_default();
         talk.from_agent(match value["text"].as_str() {
             Some(text) => FromAgent::Text { answer, text: text.into() },
