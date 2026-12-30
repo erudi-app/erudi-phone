@@ -23,8 +23,15 @@ fn only_listening(text: &str) -> bool {
 /// Half a second: enough when the sentence sounds finished.
 const PATIENCE: Duration = Duration::from_millis(480);
 
-/// A breath is taken by then when the sentence sounds finished, even if it is not certain yet: it disturbs nobody if they go on.
-const BREATHES_IN: Duration = Duration::from_millis(440);
+/// The small words always start after this much silence: not in a short pause, and never a second and a half later.
+/// Whether the sentence is really over is not needed: they stop as soon as the owner goes on.
+const SMALL_AFTER: Duration = Duration::from_millis(700);
+
+/// Stopped in the middle, as far as the words tell.
+fn trailing(text: &str) -> bool {
+    let text = text.trim_end();
+    text.is_empty() || text.ends_with([',', '\u{2026}']) || text.ends_with("..")
+}
 
 /// Has the owner finished? `ended` is what the voice and the meaning say (nothing when unknown), the final mark is a second opinion.
 /// A mistake is cheap: nothing is heard of the answer for another second, and if they go on the pieces are put back together.
@@ -254,11 +261,12 @@ impl Conversation {
                             }
                             if let Some(words) = &text
                             {
+                                if let Some(words) = words.as_deref().filter(|w| !trailing(w)) {
+                                    self.breathe_in(words, quiet);
+                                }
                                 if has_finished(words.as_deref(), self.tools.ended(), quiet) {
                                     ear.finish();
                                     self.turn_over(text.take().flatten(), ear.voiced());
-                                } else if let Some(words) = words.as_deref().filter(|w| quiet >= BREATHES_IN && finished(w)) {
-                                    self.breathe_in(words);
                                 }
                             }
                         }
@@ -306,12 +314,14 @@ impl Conversation {
     }
 
     /// Only when the floor was the owner's: nothing else is being said.
-    fn breathe_in(&self, said: &str) {
+    fn breathe_in(&self, said: &str, quiet: Duration) {
         let mut turn = self.turn.lock().unwrap();
         if turn.held.is_none() || turn.begun.is_some() || self.player.busy() || self.opening.lock().unwrap().is_some() {
             return;
         }
-        if let Some((words, sound)) = self.tools.aside(said) {
+        if let Some((words, mut sound)) = self.tools.aside(said) {
+            let wait = SMALL_AFTER.saturating_sub(quiet).as_millis() as usize * crate::ear::RATE / 1000;
+            sound.splice(0..0, std::iter::repeat_n(0.0, wait));
             self.player.aside(sound);
             turn.begun = Some(words);
         }
@@ -837,7 +847,7 @@ mod tests {
         until(|| c.talk.turn.lock().unwrap().held.is_some());
         for _ in 0..2 {
             // Twice: the second time, it came no more.
-            c.talk.breathe_in("Bon, réfléchis bien.");
+            c.talk.breathe_in("Bon, réfléchis bien.", Duration::from_millis(320));
             assert!(c.talk.player.busy());
             c.sound(200, 0.004);
             until(|| !c.talk.player.busy());
@@ -862,6 +872,7 @@ mod tests {
     #[test]
     fn the_voice_and_the_final_mark_both_count() {
         let ms = Duration::from_millis;
+        assert!(trailing("from your,") && trailing("du coup...") && !trailing("Vas-y") && !trailing("Allô ?"));
         assert!(has_finished(Some("Vas-y."), Some(true), ms(320)));
         assert!(!has_finished(Some("Get rid of the words from your,"), Some(true), ms(960)) && has_finished(Some("Vas-y"), Some(true), ms(1440)), "no final mark: a little longer");
         assert!(!has_finished(Some("J'ai peur."), Some(false), ms(500)) && has_finished(Some("J'ai peur."), Some(false), ms(960)), "sounds unfinished: a little longer");
