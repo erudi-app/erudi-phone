@@ -248,7 +248,7 @@ mod tests {
                 let (key, files) = (&key, &files);
                 s.spawn(move || {
                     let start = Instant::now();
-                    let live = Live::connect_with(key, "voxtral-mini-transcribe-realtime-3-1", Some("fr"), &["Rayan".into(), "heyboss".into()], delay).unwrap();
+                    let live = Live::connect_with(key, "voxtral-mini-transcribe-realtime-3-1", Some("fr"), &["Alex".into(), "heyboss".into()], delay).unwrap();
                     println!("delay {delay}: connected in {:?}", start.elapsed());
                     if let Ok(idle) = std::env::var("HEYBOSS_IDLE") {
                         std::thread::sleep(Duration::from_secs(idle.parse().unwrap()));
