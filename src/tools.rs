@@ -70,48 +70,41 @@ impl CallTools {
         })
     }
 
-    /// Small words: ready before they are needed.
-    pub fn prepare_asides(self: &Arc<Self>) {
-        for word in self.config.thinking_words.iter().chain(&self.config.listening_words) {
-            self.prepare(word, false);
-        }
-    }
-
-    /// So that it can be said without any delay. Kept on disk from one call to the next.
-    /// With `wake`, it also wakes the voice up: one that has not been used for long takes ten seconds to answer.
-    pub fn prepare(self: &Arc<Self>, text: &str, wake: bool) {
-        let (this, text) = (self.clone(), text.trim().to_string());
-        if text.is_empty() {
-            return;
-        }
+    /// What is known in advance, so that it can be said without any delay: the opening first, then the small words.
+    /// Kept on disk from one call to the next. It also wakes the voice up: one that has not been used for long takes ten seconds to answer.
+    pub fn prepare(self: &Arc<Self>, opening: &str) {
+        let (this, opening) = (self.clone(), opening.trim().to_string());
         std::thread::spawn(move || {
-            let file = state_dir().join(format!("said-{:016x}.pcm", {
-                let mut hash = DefaultHasher::new();
-                (&this.voice, &text).hash(&mut hash);
-                hash.finish()
-            }));
-            let kept = std::fs::read(&file).ok().filter(|b| !b.is_empty());
-            let known = kept.is_some();
-            if let Some(bytes) = kept {
-                let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-                this.prepared.lock().unwrap().insert(text.clone(), samples);
-            }
-            if known && !wake {
-                return;
-            }
-            let words = if known { "Yes." } else { &text };
-            this.characters.fetch_add(words.len(), Ordering::Relaxed);
-            let mut all = Vec::new();
-            // Not `self.say`: the voice of macOS must not be kept in place of this one.
-            match this.voice.say(words, true, |sound| { all.extend(sound); true }) {
-                Err(e) => eprintln!("preparing the voice: {e:#}"),
-                Ok(()) if !known => {
-                    let _ = std::fs::write(&file, all.iter().flat_map(|s: &f32| s.to_le_bytes()).collect::<Vec<u8>>());
-                    this.prepared.lock().unwrap().insert(text, all);
-                }
-                Ok(()) => {}
+            let words = [&this.config.thinking_words, &this.config.listening_words, &this.config.waiting_words];
+            // One after the other: the service only takes a few requests at a time.
+            let fetched: usize = std::iter::once(&opening).chain(words.into_iter().flatten()).filter(|t| !t.is_empty()).map(|t| this.keep(t) as usize).sum();
+            if fetched == 0 {
+                let _ = this.voice.say("Yes.", true, |_| true);
             }
         });
+    }
+
+    /// True when it had to be asked for.
+    fn keep(&self, text: &str) -> bool {
+        let mut hash = DefaultHasher::new();
+        (&self.voice, text).hash(&mut hash);
+        let file = state_dir().join(format!("said-{:016x}.pcm", hash.finish()));
+        if let Some(bytes) = std::fs::read(&file).ok().filter(|b| !b.is_empty()) {
+            let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            self.prepared.lock().unwrap().insert(text.into(), samples);
+            return false;
+        }
+        self.characters.fetch_add(text.len(), Ordering::Relaxed);
+        let mut all = Vec::new();
+        // Not `self.say`: the voice of macOS must not be kept in place of this one.
+        match self.voice.say(text, true, |sound| { all.extend(sound); true }) {
+            Ok(()) => {
+                let _ = std::fs::write(&file, all.iter().flat_map(|s: &f32| s.to_le_bytes()).collect::<Vec<u8>>());
+                self.prepared.lock().unwrap().insert(text.into(), all);
+            }
+            Err(e) => eprintln!("preparing the voice: {e:#}"),
+        }
+        true
     }
 
     fn reconnect(&self) {
@@ -188,17 +181,18 @@ impl Tools for CallTools {
         self.live.lock().unwrap().as_ref().and_then(|l| l.ended())
     }
 
-    /// Two times out of three, and never after a word or two: a tic would be worse than a silence.
-    fn aside(&self, said: &str) -> Option<(String, Vec<f32>)> {
-        if said.split_whitespace().count() < 4 {
+    /// Never after a word or two: there is nothing to think about.
+    fn aside(&self, said: &str, nth: usize) -> Option<(String, Vec<f32>)> {
+        if said.split_whitespace().count() < 3 {
             return None;
         }
-        let words = if said.trim_end().ends_with('?') { &self.config.thinking_words } else { &self.config.listening_words };
-        let n = self.asides.fetch_add(1, Ordering::Relaxed);
-        if n % 3 == 2 || words.is_empty() {
-            return None;
-        }
-        let word = &words[n % words.len()];
+        let words = match nth {
+            0 if said.trim_end().ends_with('?') => &self.config.thinking_words,
+            0 => &self.config.listening_words,
+            _ => &self.config.waiting_words,
+        };
+        // Each list in turn, so that the same word never comes twice in a row.
+        let word = words.get(self.asides.fetch_add(1, Ordering::Relaxed) % words.len().max(1))?;
         let sound = self.prepared.lock().unwrap().get(word.as_str()).cloned()?;
         Some((word.clone(), sound))
     }
@@ -245,7 +239,7 @@ mod tests {
             let talk = Conversation::start(player.clone(), tools, String::new(), None, Box::new(move |w| { let _ = tx.send(w); }));
             let (line, heard) = std::sync::mpsc::channel::<Vec<f32>>();
             let t = talk.clone();
-            std::thread::spawn(move || t.listen(&heard, || false));
+            std::thread::spawn(move || t.listen(&[], &heard, || false));
             let voice: Vec<f32> = hound::WavReader::open(std::env::var("HEYBOSS_WAVS").unwrap()).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0 * 0.03).collect();
             for part in voice.chunks(960).map(<[f32]>::to_vec).chain(std::iter::repeat_n(vec![0.0; 960], 120)) {
                 let _ = line.send(part);

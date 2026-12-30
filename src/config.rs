@@ -43,6 +43,8 @@ pub struct Config {
     /// Small words said at once while the agent thinks, after a question and after anything else.
     pub thinking_words: Vec<String>,
     pub listening_words: Vec<String>,
+    /// The next ones, if the answer is still not there.
+    pub waiting_words: Vec<String>,
     /// Model used during calls only: a faster one makes the conversation more natural.
     pub call_model: Option<String>,
     /// Said before hanging up when the agent has gone.

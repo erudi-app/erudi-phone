@@ -37,8 +37,53 @@ pub enum Heard {
     End,
 }
 
+/// Tells a voice from a tap on the phone, a ringing tone or the noise of a street, which volume alone cannot do.
+struct Voices {
+    detector: Box<earshot::Detector>,
+    level: Level,
+    samples: Vec<i16>,
+    /// Frames for which the last voice still counts: consonants and tiny gaps are part of speech.
+    held: usize,
+    /// How loud the owner is. Somebody talking behind them is much fainter.
+    usual: f32,
+}
+
+/// Fainter than this part of the usual, it is somebody else.
+const BEHIND: f32 = 0.2;
+
+/// How sure the detector must be, for a voice to begin and to go on.
+/// Measured: voices 0.9 and more, taps 0.2, ringing 0.4, street and hiss 0.55 at most.
+const BEGINS: f32 = 0.8;
+const GOES_ON: f32 = 0.6;
+const HELD: usize = 4;
+
+impl Voices {
+    fn hear(&mut self, frame: &[f32], talking: bool) -> bool {
+        self.samples.extend(self.level.apply(frame));
+        self.held = self.held.saturating_sub(1);
+        while self.samples.len() >= 256 {
+            let piece: Vec<i16> = self.samples.drain(..256).collect();
+            if self.detector.predict(piece.as_slice()).as_f32() >= if talking { GOES_ON } else { BEGINS } {
+                self.held = HELD;
+            }
+        }
+        let loud = loudness(frame);
+        // Forgotten little by little, in case they put the phone down.
+        self.usual *= 0.9995;
+        if self.held > 0 && loud > self.usual * BEHIND {
+            if talking {
+                self.usual += (loud - self.usual) * 0.02;
+            }
+            return true;
+        }
+        false
+    }
+}
+
 #[derive(Default)]
 pub struct Ear {
+    /// Without it, anything loud enough is a voice.
+    voices: Option<Voices>,
     rest: Vec<f32>,
     turn: Vec<f32>,
     loud: usize,
@@ -56,6 +101,15 @@ pub fn loudness(samples: &[f32]) -> f32 {
 }
 
 impl Ear {
+    /// For real calls.
+    pub fn attentive() -> Self {
+        let mut detector = earshot::Detector::default_boxed();
+        for _ in 0..60 {
+            detector.predict([0i16; 256].as_slice()); // the first sound it ever hears always looks like a voice
+        }
+        Self { voices: Some(Voices { detector, level: Level::default(), samples: Vec::new(), held: 0, usual: 0.0 }), ..Self::default() }
+    }
+
     pub fn hear(&mut self, samples: &[f32]) -> Vec<Heard> {
         self.rest.extend(samples);
         let whole = self.rest.len() / FRAME * FRAME;
@@ -83,7 +137,9 @@ impl Ear {
     }
 
     fn frame(&mut self, frame: &[f32]) -> Option<Heard> {
-        let loud = loudness(frame) > SPEECH;
+        // Always asked, so that it follows the sound without a hole.
+        let voice = self.voices.as_mut().is_none_or(|v| v.hear(frame, self.talking));
+        let loud = voice && loudness(frame) > SPEECH;
         self.turn.extend(frame);
         if !self.talking {
             self.loud = if loud { self.loud + 1 } else { self.loud.saturating_sub(1) };
@@ -154,7 +210,7 @@ impl Level {
     /// 48 kHz to 16 kHz.
     pub fn apply(&mut self, samples: &[f32]) -> Vec<i16> {
         let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
-        self.0 = peak.max(self.0 * 0.999).max(0.005);
+        self.0 = peak.max(self.0 * 0.995).max(0.005);
         let gain = 0.5 / self.0;
         samples.chunks_exact(3).map(|c| ((c[0] + c[1] + c[2]) / 3.0 * gain * 32_767.0) as i16).collect()
     }
@@ -193,6 +249,33 @@ mod tests {
         assert!((1.9..2.4).contains(&seconds), "both halves and a little silence: {seconds}");
         ear.finish();
         assert_eq!(names(&ear.hear(&[sound(300, 0.004), sound(2300, 0.0)].concat())), ["start", "pause", "silence", "end"], "ready for the next one, a short one");
+    }
+
+    /// On sounds of one's own: HEYBOSS_WAVS="a.wav:b.wav" (48 kHz mono) cargo test what_it_hears -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn what_it_hears() {
+        for file in std::env::var("HEYBOSS_WAVS").unwrap().split(':') {
+            let samples: Vec<f32> = hound::WavReader::open(file).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0).collect();
+            for (name, mut ear) in [("volume", Ear::default()), ("voice ", Ear::attentive())] {
+                let (mut out, mut spent) = (Vec::new(), Duration::ZERO);
+                for (i, frame) in samples.chunks(FRAME).enumerate() {
+                    let start = std::time::Instant::now();
+                    let heard = ear.hear(frame);
+                    spent += start.elapsed();
+                    for h in heard {
+                        match h {
+                            Heard::Speech(_) | Heard::Silence(_) => {}
+                            Heard::Pause(_) => out.push(format!("pause {:.2}", i as f32 / 50.0)),
+                            Heard::Start => out.push(format!("START {:.2}", i as f32 / 50.0)),
+                            Heard::Insists => out.push(format!("insists {:.2}", i as f32 / 50.0)),
+                            Heard::End => out.push(format!("end {:.2}", i as f32 / 50.0)),
+                        }
+                    }
+                }
+                println!("{:24} {name} {:>5} µs/frame: {}", file.rsplit('/').next().unwrap(), spent.as_micros() / (samples.len() / FRAME) as u128, out.join(", "));
+            }
+        }
     }
 
     #[test]

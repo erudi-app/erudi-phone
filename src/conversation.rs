@@ -19,6 +19,10 @@ fn only_listening(text: &str) -> bool {
     words.peek().is_some() && words.all(|w| matches!(w, "ok" | "okay" | "ah" | "hum" | "hein") || w.chars().all(|c| matches!(c, 'm' | 'h')))
 }
 
+/// Enough to cover a slow answer; beyond, it would sound like a tic.
+const MAX_ASIDES: usize = 3;
+const BETWEEN_ASIDES: Duration = Duration::from_millis(650);
+
 /// Half a second: enough when the sentence sounds finished.
 const PATIENCE: Duration = Duration::from_millis(480);
 
@@ -63,8 +67,8 @@ pub trait Tools: Send + Sync {
         None
     }
     fn next_turn(&self) {}
-    /// A small word to fill the wait, with its sound. Not every time.
-    fn aside(&self, _said: &str) -> Option<(String, Vec<f32>)> {
+    /// A small word to fill the wait, with its sound. `nth` counts from 0 since the owner stopped.
+    fn aside(&self, _said: &str, _nth: usize) -> Option<(String, Vec<f32>)> {
         None
     }
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()>;
@@ -92,6 +96,7 @@ struct Turn {
     waiting: VecDeque<String>,
     asked_at: Option<Instant>,
     fillers: usize,
+    asides: usize,
     sentences: Sentences,
     /// While the owner talks: what they have not heard, including what the agent is still writing.
     held: Option<Vec<String>>,
@@ -120,7 +125,7 @@ impl Conversation {
     /// `tell` passes the owner's words to the agent.
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, fillers: Option<Vec<String>>, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<()>();
-        let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
+        let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, asides: 0, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
         let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), fillers: fillers.unwrap_or_else(|| FILLERS.map(String::from).to_vec()), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
@@ -214,13 +219,14 @@ impl Conversation {
     }
 
     /// Runs the owner's side until `over` says the call has ended.
-    pub fn listen(&self, heard: &mpsc::Receiver<Vec<f32>>, over: impl Fn() -> bool) {
-        let mut ear = Ear::default();
+    pub fn listen(&self, early: &[Vec<f32>], heard: &mpsc::Receiver<Vec<f32>>, over: impl Fn() -> bool) {
+        let mut ear = if cfg!(test) { Ear::default() } else { Ear::attentive() };
         let mut ready: Option<std::thread::JoinHandle<Option<String>>> = None;
         // The words, once there are some. Inside, nothing when they could not be recognised.
         let mut text: Option<Option<String>> = None;
+        let mut early = early.iter();
         while !over() {
-            let samples = match heard.recv_timeout(Duration::from_millis(200)) {
+            let samples = match early.next().map_or_else(|| heard.recv_timeout(Duration::from_millis(50)), |s| Ok(s.clone())) {
                 Ok(samples) => samples,
                 Err(mpsc::RecvTimeoutError::Timeout) => Vec::new(),
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -383,10 +389,10 @@ impl Conversation {
         turn.asked_at = Some(Instant::now());
         turn.fillers = 0;
         *self.clock.lock().unwrap() = Some(Instant::now());
-        if words["continued"].is_null()
-            && let Some((word, sound)) = self.tools.aside(text)
-        {
+        turn.asides = 0;
+        if let Some((word, sound)) = self.tools.aside(text, 0) {
             self.player.aside(sound);
+            turn.asides = 1;
             words["just_said"] = word.into();
         }
         drop(turn); // whatever `tell` waits for must not stop the conversation
@@ -399,6 +405,14 @@ impl Conversation {
         let (Some(since), None, false) = (turn.asked_at, &turn.held, turn.talking) else { return };
         if self.player.busy() || !turn.waiting.is_empty() {
             turn.asked_at = Some(Instant::now()); // the silence has not begun
+            return;
+        }
+        // Until the answer begins, small words follow each other, at the pace of someone thinking aloud.
+        if (1..=MAX_ASIDES).contains(&turn.asides) && since.elapsed() >= BETWEEN_ASIDES {
+            if let Some((_, sound)) = self.tools.aside(&turn.said, turn.asides) {
+                self.player.aside(sound);
+            }
+            turn.asides += 1;
             return;
         }
         if let (Some(after), Some(text)) = (FILLERS_AFTER.get(turn.fillers), self.fillers.get(turn.fillers))
@@ -463,6 +477,9 @@ mod tests {
     /// Recognition returns the next prepared text; one word is one tenth of a second of sound.
     struct Fake(Mutex<Vec<&'static str>>);
     impl Tools for Fake {
+        fn aside(&self, said: &str, nth: usize) -> Option<(String, Vec<f32>)> {
+            said.contains("réfléchis").then(|| (format!("Hmm {nth}"), vec![0.25; RATE / 10]))
+        }
         fn recognize(&self, _: &[f32]) -> Result<String> {
             let text = self.0.lock().unwrap().first().copied().unwrap_or_default();
             if text == "FAIL" { Err(anyhow::anyhow!("no network")) } else { Ok(text.into()) }
@@ -486,7 +503,7 @@ mod tests {
         let talk = Conversation::start(Arc::default(), tools.clone(), opening.into(), None, Box::new(move |v| t.lock().unwrap().push(v)));
         let (line, heard) = mpsc::channel();
         let c = talk.clone();
-        std::thread::spawn(move || c.listen(&heard, || false));
+        std::thread::spawn(move || c.listen(&[], &heard, || false));
         Call { talk, told, tools, line }
     }
 
@@ -765,6 +782,27 @@ mod tests {
         c.sound(700, 0.004);
         std::thread::sleep(Duration::from_millis(50));
         assert!(!c.talk.goodbye(Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn small_words_follow_each_other_until_the_answer() {
+        let c = call("Hi.");
+        asked(&c);
+        c.owner("Et là, réfléchis bien.");
+        let told = c.told(2);
+        assert_eq!(told["just_said"], "Hmm 0", "even when it goes on from before");
+        assert!(c.talk.player.busy() && !c.talk.player.answering());
+        c.hear(300);
+        assert!(!c.talk.player.busy());
+        until(|| c.talk.player.busy()); // the second one, a little later
+        assert!(!c.talk.player.answering());
+        c.hear(300);
+        c.agent(told["answer"].as_u64().unwrap(), "Voilà. ");
+        until(|| c.talk.player.answering());
+        std::thread::sleep(Duration::from_millis(900));
+        c.hear(1000);
+        assert!(!c.talk.player.busy(), "none after the answer has begun");
+        assert!(c.talk.transcript().iter().all(|l| !l.to_string().contains("Hmm")));
     }
 
     #[test]

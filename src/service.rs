@@ -11,6 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
@@ -95,6 +96,9 @@ impl Drop for InCall {
     }
 }
 
+/// Three seconds of sound.
+const RECENT: usize = 3 * crate::ear::RATE;
+
 /// How long the agent's side may be away during a call.
 const AWAY: Duration = Duration::from_secs(25);
 
@@ -125,16 +129,22 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
     } else {
         // They must not wait after "hello": everything is ready before it rings.
         let tools = Arc::new(CallTools::new(config)?);
-        tools.prepare(&opening, true);
-        tools.prepare_asides();
-        let line = call::Line::open(player.clone())?;
+        tools.prepare(&opening);
+        let mut line = call::Line::open(player.clone())?;
         connect()?;
-        while line.heard.try_recv().is_ok() {} // ringing is not speech
+        // Their "hello" may already be there: the banner is a little late. What is older is ringing.
+        let mut recent = VecDeque::new();
+        while let Ok(sound) = line.heard.try_recv() {
+            recent.push_back(sound);
+            while recent.iter().map(Vec::len).sum::<usize>() > RECENT {
+                recent.pop_front();
+            }
+        }
+        line.early = recent.into();
         (tools, line)
     };
     if by == "owner" {
-        tools.prepare(&opening, true);
-        tools.prepare_asides();
+        tools.prepare(&opening);
     }
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, config.fillers.clone(), Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
@@ -143,7 +153,7 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
     let lost = config.lost_agent.clone().unwrap_or_else(|| "I have lost the connection with the agent. I am hanging up, please send a message.".into());
     let (core, by) = (core.clone(), by.to_string());
     std::thread::spawn(move || {
-        let call::Line { heard, .. } = &line;
+        let call::Line { heard, early, .. } = &line;
         let over = Arc::new(AtomicBool::new(false));
         let (o, t, c) = (over.clone(), talk.clone(), core.clone());
         std::thread::spawn(move || {
@@ -160,7 +170,7 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
             }
             o.store(true, Ordering::SeqCst);
         });
-        talk.listen(heard, || over.load(Ordering::SeqCst));
+        talk.listen(early, heard, || over.load(Ordering::SeqCst));
         if !call::hang_up() {
             eprintln!("the call could not be hung up");
         }

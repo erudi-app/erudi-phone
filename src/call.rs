@@ -274,6 +274,8 @@ pub struct Line {
     _in: cpal::Stream,
     _out: cpal::Stream,
     pub heard: mpsc::Receiver<Vec<f32>>,
+    /// What was heard just before the call was known to be answered.
+    pub early: Vec<Vec<f32>>,
 }
 
 impl Line {
@@ -293,7 +295,7 @@ impl Line {
         let _out = output.build_output_stream(config.into(), move |out: &mut [f32], _: &_| player.fill(out, channels), |e| eprintln!("speaking: {e}"), None)?;
         _in.play()?;
         _out.play()?;
-        Ok(Self { _in, _out, heard })
+        Ok(Self { _in, _out, heard, early: Vec::new() })
     }
 }
 
