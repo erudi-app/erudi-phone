@@ -26,7 +26,7 @@ function prompt(line: string): Entry {
   return { id: event.event, text: `${from} (follow the heyboss skill): ${line}` }
 }
 
-type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; just_said?: string; unreadable?: boolean; opening_not_said?: string }
+type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; just_said?: string; unreadable?: boolean; opening_not_said?: string; waiting?: boolean }
 
 /** The rules come with the first words, then now and then: a long call must not bury them. */
 const RULES_EVERY = 8
@@ -40,6 +40,8 @@ function spoken(words: Words, turn: number, byOwner: boolean, language: string |
   if (words.just_said) notes.push(`You have just said "${words.just_said}" while they waited: go straight to the answer, without another small word.`)
   if (words.unreadable) notes.push('They spoke, but it could not be transcribed: ask them to say it again.')
   if (words.opening_not_said && !byOwner) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
+  if (words.waiting) notes.push('You are waiting for them. If these words are not for you, or they are not back yet, reply with [wait] and nothing else.')
+  else notes.push('If they ask you to wait, however they put it, answer in a few words and end with [wait]; then carry on with your work, if any, without talking.')
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,
@@ -65,7 +67,7 @@ async function live($: EngineInterface, line: string): Promise<void> {
     call.answer = event.words.answer
     const text = spoken(event.words, call.turns++, call.byOwner, call.language)
     // Like Ctrl+Enter: what the owner says must not wait for a long tool to finish.
-    if (turn !== null) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
+    if (turn !== null && !event.words.waiting) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
     void pass($, text, event.words.answer, 3) // not awaited: the next words must be able to interrupt this turn
   } else if (event.call === 'ended') {
     await hangUp($)

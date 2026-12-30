@@ -63,7 +63,7 @@ fn plain(text: &str) -> String {
         rest = rest[open..].split_once(')').map_or("", |(_, r)| r);
     }
     out.push_str(rest);
-    out.replace(['*', '`', '[', ']', '#', '|', '_'], "").trim().to_string()
+    out.replace(crate::conversation::WAIT_MARK, "").replace(['*', '`', '[', ']', '#', '|', '_'], "").trim().to_string()
 }
 
 pub fn mistral_key() -> Result<String> {
