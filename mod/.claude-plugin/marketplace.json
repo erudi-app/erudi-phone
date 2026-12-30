@@ -2,6 +2,6 @@
   "name": "heyboss",
   "owner": { "name": "heyboss" },
   "plugins": [
-    { "name": "heyboss-inbox", "source": "./heyboss-inbox", "description": "Puts the owner's iMessages into one Claude Code session as soon as they arrive." }
+    { "name": "heyboss-inbox", "source": "./heyboss-inbox", "description": "Puts the owner's iMessages and phone calls into one Claude Code session as soon as they arrive." }
   ]
 }
