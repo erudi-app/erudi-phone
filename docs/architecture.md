@@ -15,7 +15,7 @@ flowchart LR
 ## A message
 
 1. `heyboss send` hands the text to the service, which sends it through Messages and checks in the database that it left.
-2. The question becomes a *topic*, reminded every hour until you answer.
+2. The question becomes a *topic*, reminded about every hour until you answer. When a message does not get through, the next try waits six hours.
 3. When you reply, Messages writes to its database and the kernel wakes the service up.
 4. The plugin puts the event in the conversation. That starts a turn if the session is idle, or joins the running one.
 5. The event is marked `seen` only once it is there. Until then it comes back after a crash or a restart.
@@ -34,7 +34,7 @@ sequenceDiagram
   Note over S: voice detection, live transcription
   S->>P: your words, once you seem done
   P->>C: an ordinary prompt
-  Note over S: after 1 s of silence: a breath, "uh, so..."
+  Note over S: after 1 s of silence, if you set some: a breath, "uh, so..."
   C-->>P: the answer, word by word
   P-->>S: text
   S-->>Y: speech, from the first sentence on

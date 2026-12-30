@@ -53,4 +53,4 @@ Score given by the detector, from 0 to 1. A voice starts at 0.8 and goes on abov
 
 ## Cost
 
-Our calls cost from $0.02 to $0.13 each in listening and voice, for one to eleven minutes. Silence is not sent, and the small sounds are recorded once. The answers count towards your Claude plan.
+Our calls cost from $0.02 to $0.13 each in listening and voice, for one to eleven minutes. Silence between turns is not sent, and the small sounds are recorded once. The answers count towards your Claude plan.

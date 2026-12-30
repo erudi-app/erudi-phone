@@ -86,5 +86,6 @@ pub fn load() -> Result<Config> {
 pub fn save(config: &Config) -> Result<()> {
     let path = config_path();
     std::fs::create_dir_all(path.parent().context("no parent directory")?)?;
-    Ok(std::fs::write(path, serde_json::to_string_pretty(config)?)?)
+    std::fs::write(&path, serde_json::to_string_pretty(config)?)?;
+    Ok(std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?) // it holds a phone number
 }

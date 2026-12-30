@@ -90,7 +90,7 @@ impl Hash for Voice {
 }
 
 pub enum Voice {
-    /// The voice built into macOS: free, plain, always there.
+    /// The voice built into macOS: free, plain, always there. Without a name, the one of the system.
     Mac { name: String },
     Mistral { key: String, voice: String, model: String, expressiveness: Option<f64>, pitch: f64, speed: f64 },
     Eleven { key: String, voice: String, model: String, pitch: f64, speed: f64 },
@@ -98,7 +98,7 @@ pub enum Voice {
 
 impl Voice {
     pub fn mac(config: &Config) -> Self {
-        Voice::Mac { name: config.mac_voice.clone().unwrap_or_else(|| "Thomas".into()) }
+        Voice::Mac { name: config.mac_voice.clone().unwrap_or_default() }
     }
 
     pub fn new(config: &Config) -> Result<Self> {
@@ -120,7 +120,7 @@ impl Voice {
         match self {
             Voice::Mac { name } => {
                 let file = std::env::temp_dir().join(format!("heyboss-say-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
-                let done = process::run(Command::new("/usr/bin/say").args(["-v", name, "--data-format=LEI16@48000", "-o"]).arg(&file).arg("--").arg(text), Duration::from_secs(30));
+                let done = process::run(Command::new("/usr/bin/say").args(if name.is_empty() { vec![] } else { vec!["-v", name] }).args(["--data-format=LEI16@48000", "-o"]).arg(&file).arg("--").arg(text), Duration::from_secs(30));
                 let samples = hound::WavReader::open(&file).context("say produced nothing").and_then(|r| Ok(r.into_samples::<i16>().collect::<Result<Vec<_>, _>>()?));
                 let _ = std::fs::remove_file(&file);
                 done?;

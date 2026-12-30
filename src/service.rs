@@ -375,7 +375,7 @@ pub fn ask(request: &Request) -> Result<i32> {
 
 fn ask_at(path: &Path, request: &Request, stdout: &mut impl Write) -> Result<i32> {
     let mut stream = UnixStream::connect(path)
-        .context("the heyboss service is not running (Full Disk Access missing? see `heyboss install`)")?;
+        .context("the heyboss service is not running. The end of ~/.local/state/heyboss/service.log says why: often Full Disk Access, or no conversation with the owner yet")?;
     writeln!(stream, "{}", serde_json::to_string(request)?)?;
     if matches!(request, Request::Listen) {
         exit_with_parent();
@@ -484,7 +484,7 @@ pub fn install(owner: Option<String>, chat_id: Option<i64>) -> Result<Value> {
             }
             let why = std::fs::read_to_string(&log).unwrap_or_default().lines().last().unwrap_or_default().to_string();
             return Ok(json!({"installed": true, "running": false, "why": why, "program": program,
-                "next": "allow this program in System Settings > Privacy & Security > Full Disk Access; the service then starts by itself"}));
+                "next": "see `why`. Usually: allow this program in System Settings > Privacy & Security > Full Disk Access. The service then starts by itself"}));
         }
         std::thread::sleep(Duration::from_millis(250));
     }

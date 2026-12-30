@@ -22,10 +22,15 @@ elif [ -f "$HOME/.config/heyboss/config.json" ]; then
 else
   echo "Now run: heyboss install --owner <your phone number, with its country code>"
 fi
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Add ~/.local/bin to your PATH.";; esac
+if ! command -v heyboss >/dev/null; then
+  echo; echo "Add heyboss to your PATH, then open a new terminal and restart Claude Code:"
+  echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
+fi
 cat <<TXT
 
-Allow $place/heyboss in System Settings > Privacy & Security:
-  Full Disk Access      to read the replies
-  Accessibility         for phone calls only
+Next, in System Settings > Privacy & Security (click +, then Shift-Command-G to paste the path):
+  Full Disk Access    $place/heyboss
+  Accessibility       the same, for phone calls only
+macOS asks for the rest itself: Messages at the first message, Microphone at the first call. Be at the Mac for both.
+If it does not start: tail ~/.local/state/heyboss/service.log
 TXT

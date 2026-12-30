@@ -1,6 +1,6 @@
 # Set up phone calls
 
-First make iMessage work ([Install](../README.md#install)): calls use the same Apple Account.
+First make iMessage work ([Install](../README.md#install)). Then open FaceTime and check that it is signed in with the same account, the agent's.
 
 ## 1. Two audio devices
 
@@ -10,7 +10,7 @@ FaceTime must hear the agent instead of your microphone, and heyboss must hear y
 brew install blackhole-2ch blackhole-16ch
 ```
 
-Restart the Mac if they do not show up. In **Audio MIDI Setup**, set both to 48,000 Hz. In FaceTime's **Video** menu, choose:
+Restart the Mac. In **Audio MIDI Setup**, set both to 48,000 Hz. In FaceTime's **Video** menu, choose:
 
 | | |
 |---|---|
@@ -23,14 +23,30 @@ FaceTime calls you make by hand on this Mac will use them too, until you change 
 
 System Settings > Privacy & Security, for `~/.local/opt/heyboss/heyboss`:
 
-- **Accessibility**, to press Call, Answer and End in FaceTime's banner.
-- **Microphone**, asked at the first call. It listens to BlackHole, not to your room.
+- **Accessibility**, to find and press the call buttons. Click +, then ⇧⌘G to paste the path.
+- **Microphone**, asked at the first call, so make that one while you are at the Mac. It listens to BlackHole, not to your room.
 
 If you use AirPlay or share your screen, allow notifications meanwhile (System Settings > Notifications). Otherwise macOS hides incoming calls, and heyboss cannot see them.
 
-## 3. Try it
+## 3. Something to listen with
 
-Give Whisper a model first, unless you use Mistral: see [`whisper_model`](configuration.md#listening). Then ask the agent: *"Call me."* Your phone rings, **you speak first**, and it says why it called.
+Either Whisper, on your Mac, or [Mistral](#better-ears-and-a-better-voice), faster. For Whisper:
+
+```bash
+brew install whisper-cpp
+mkdir -p ~/.local/share/heyboss
+curl -L -o ~/.local/share/heyboss/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+```
+
+Then add its whole path to `~/.config/heyboss/config.json`, and run `heyboss install`:
+
+```json
+"whisper_model": "/Users/you/.local/share/heyboss/ggml-large-v3-turbo-q5_0.bin"
+```
+
+## 4. Try it
+
+Ask the agent: *"Call me."* Your phone rings, **you speak first**, and it says why it called.
 
 To call it yourself, set `answer_calls_from` to your name exactly as FaceTime shows it on the Mac. Only that caller is picked up, and only for audio.
 
@@ -43,15 +59,13 @@ security add-generic-password -a "$USER" -s heyboss-mistral -w
 security add-generic-password -a "$USER" -s heyboss-elevenlabs -w
 ```
 
-Then in `~/.config/heyboss/config.json`:
+Then add these to `~/.config/heyboss/config.json`, and keep what is already there:
 
 ```json
-{
-  "mistral_ear": "voxtral-mini-transcribe-realtime-3-1",
-  "eleven_voice": "<a voice id from your ElevenLabs library>",
-  "voice_speed": 1.2,
-  "call_model": "sonnet"
-}
+"mistral_ear": "voxtral-mini-transcribe-realtime-3-1",
+"eleven_voice": "<a voice id from your ElevenLabs library>",
+"voice_speed": 1.2,
+"call_model": "sonnet"
 ```
 
 Run `heyboss install` to apply. Give the ElevenLabs key a monthly limit; when it is reached, the macOS voice takes over and the agent is told.
@@ -70,6 +84,6 @@ Run `heyboss install` to apply. Give the ElevenLabs key a monthly limit; when it
 | It does not ring | `heyboss status`: `listening` must be true, so the session must have the plugin and the right name. Then read the `error` that `heyboss call` prints |
 | It rings, then silence | The two devices in FaceTime's Video menu, and 48,000 Hz |
 | It does not hear you | The Microphone permission. In `~/.local/state/heyboss/service.log`, "heard N words" tells you what got through |
-| It never picks up | `answer_calls_from` must match the name in the banner. The log shows what the banner said |
+| It never picks up | `answer_calls_from` must match the name in the banner exactly. Remove it, run `heyboss install` and call again: the log then shows what the banner says |
 | The voice suddenly changes | A voice service failed: `voice_trouble` in the event at the end of the call says why |
 | Long silences before answers | The conversation is probably long: see [Performance](performance.md) |

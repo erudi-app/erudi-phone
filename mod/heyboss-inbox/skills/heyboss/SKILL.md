@@ -27,7 +27,7 @@ They read it on a lock screen, without context: project first, then one question
 | 0 | Sent | Nothing |
 | 1 | Failed, nothing arrived | Say so in the conversation, do not insist |
 | 3 | The user switched sending off | Respect it, keep it for their return |
-| 4 | Unknown | Do not send again: a reminder will follow |
+| 4 | Unknown | Do not send again. An open topic is reminded later |
 | 5 | Looks like a loop | Find out why you send so much |
 
 Answers arrive by themselves, as events. `reply` and `voice` carry text (`voice` is a transcript and can be wrong), `reaction` answers a yes-or-no question. Compare the answer with each open topic, `close` those it settles and `reopen` the others. No answer is neither yes nor no.
@@ -53,6 +53,6 @@ A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" 
 
 ## Install or repair
 
-Run `heyboss status`. `receiving` false: Full Disk Access is missing for `~/.local/opt/heyboss/heyboss`. `listening` false: this session does not have the name set in the plugin's options, or the plugin is not loaded (`/reload-plugins`).
+Run `heyboss status`. Service not running, or `receiving` false: read the end of `~/.local/state/heyboss/service.log`. Usually Full Disk Access is missing for `~/.local/opt/heyboss/heyboss`, or there is no conversation with the owner yet. `listening` false: this session does not have the name set in the plugin's options, or the plugin is not loaded (`/reload-plugins`).
 
 Not installed: tell the user what it involves (a build from source, a second Apple Account, Full Disk Access) and get their agreement, then follow https://github.com/rayanhanader/heyboss#install. They grant the permissions and enter any key themselves.

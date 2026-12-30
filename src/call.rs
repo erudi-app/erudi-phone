@@ -185,7 +185,7 @@ fn is_from<T: AsRef<str>>(banner: &[T], owner: &str) -> bool {
 
 type Banner = Vec<(String, Element)>;
 
-/// The FaceTime banners on screen. Nothing else is read: other windows can hold names, times and buttons that look alike.
+/// The FaceTime banners on screen. Only them: other notifications can hold names, times and buttons that look alike.
 fn banners() -> Vec<Banner> {
     let mut found: Vec<Banner> = Vec::new();
     let mut inside = None;
@@ -351,7 +351,11 @@ pub fn wait_for_owner(owner: impl Fn() -> Option<String>) -> String {
         };
         match owner() {
             Some(name) if is_from(&texts(&banner), &name) => return name,
-            _ if !std::mem::replace(&mut reported, true) => eprintln!("incoming call left alone, its banner says: {:?}", texts(&banner)),
+            // Who else calls is nobody's business. The banner is only noted to help with the setting.
+            name if !std::mem::replace(&mut reported, true) => match name {
+                None => eprintln!("incoming call left alone, answer_calls_from is not set. Its banner says: {:?}", texts(&banner)),
+                Some(_) => eprintln!("incoming call left alone: not an audio call from the name in answer_calls_from"),
+            },
             _ => {}
         }
     }

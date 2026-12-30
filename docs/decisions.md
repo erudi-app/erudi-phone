@@ -20,7 +20,7 @@ The agent writes to you from its own address, so its messages are easy to tell a
 
 The first version was a Python script. We rewrote it for three reasons:
 
-- **Permissions.** macOS grants Full Disk Access to a program. For a script, that means its interpreter, and so every Python script on the Mac. Here one signed program has it, and neither your terminal nor the agent does.
+- **Permissions.** macOS grants Full Disk Access to a program. For a script, that means its interpreter, and so every Python script on the Mac. Here it is granted to one signed program. That narrows it, without being [a wall](privacy.md#what-heyboss-can-access).
 - **Sound.** The audio callback has a few milliseconds each time. No garbage collector, and data races are caught by the compiler.
 - **One file to install,** with nothing to keep in step around it.
 

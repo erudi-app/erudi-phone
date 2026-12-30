@@ -2,11 +2,15 @@
 
 ## What heyboss can access
 
-**Full Disk Access** lets it read the Messages database. macOS has no narrower permission for that. The program reads the messages of one conversation, yours with the agent, plus the counters it needs to notice new ones. The permission belongs to that one signed program: your terminal and the agent do not get it.
+**Full Disk Access** lets it read the Messages database. macOS has no narrower permission for that. The program reads the messages of one conversation, yours with the agent, plus the counters it needs to notice new ones.
 
-It lends that access to the commands you name in the settings (`gate`, `model_lock`) and to `whisper-cli`. Only name programs you trust.
+The permission is granted to that one signed program, not to your terminal or to the agent. **This is not a wall.** heyboss lends its access to the commands named in its settings (`gate`, `model_lock`) and to `whisper-cli` and `whisper-server`. A program running as you, the agent included, could change those settings and obtain that access through heyboss. If you would not trust your agent with your messages, do not install heyboss next to it.
 
-**Accessibility**, for calls, would let a program control the whole Mac. heyboss only reads and presses the FaceTime banner and FaceTime's own hang-up button.
+**Automation**, asked at the first message, lets it send through Messages.
+
+**Accessibility**, for calls, would let a program control the whole Mac. To notice a call, heyboss looks through what Notification Center shows, a few times a second, and through the windows of FaceTime and Phone. It keeps only the FaceTime banner, and presses only call buttons.
+
+**Microphone**, for calls, is used on BlackHole, which carries your voice from the call.
 
 ## What leaves the Mac
 
@@ -14,14 +18,19 @@ It lends that access to the commands you name in the settings (`gate`, `model_lo
 |---|---|---|
 | Apple | Messages and calls | Always, as with any iMessage or FaceTime call |
 | Your agent's provider | Your messages and the transcript of your words | Always: they are part of the conversation |
-| Mistral | Your voice while you speak | Only with `mistral_ear` |
+| Mistral | Your voice while you speak, plus `vocabulary` and `language` | Only with `mistral_ear` |
 | ElevenLabs or Mistral | The agent's sentences | Only with one of their voices |
 
 Nothing else, and there is no telemetry. A voice behind you may be transcribed too.
 
 ## What stays on disk
 
-In `~/.local/state/heyboss`, readable by you only: the history of topics and events, including call transcripts, a log without the words, and the recorded small sounds. Your voice is not kept unless you turn `record_calls` on. API keys are in the macOS keychain.
+- `~/.local/state/heyboss`, readable by you only: the messages sent, the answers received, call transcripts, the recorded small sounds, and a log. The log does not hold what was said. Until `answer_calls_from` is set, it notes the name shown by incoming calls, so that you can copy it.
+- `~/.config/heyboss`: your settings, with your number.
+- `~/.config/heyboss-signing`: the certificate that signs the program on this Mac.
+- API keys are in the macOS keychain.
+
+Your voice is not kept unless you turn `record_calls` on. A voice message is converted to a temporary file while it is transcribed.
 
 ## Who can reach your agent
 
