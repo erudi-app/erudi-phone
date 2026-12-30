@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 const RETRY_MS = 10_000
+const QUIET_MS = 60_000
 
 type ChildToken = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
 
@@ -10,6 +11,8 @@ type Entry = { id: number; text: string }
 let pending: Entry[] = []
 let attached = false
 let target = ''
+/** Percentage of the context window; 0 never compacts. */
+let compactAt = 0
 /** The main conversation's turn, while one is running. */
 let turn: string | null = null
 /** Which words that turn has been answering. */
@@ -153,6 +156,16 @@ async function listen($: EngineInterface): Promise<void> {
   }
 }
 
+/** The longer the conversation, the slower the answers on the phone. Only once the session has been quiet for a minute. */
+async function shorten($: EngineInterface): Promise<void> {
+  const busy = () => !attached || call !== null || turn !== null
+  if (!compactAt || busy()) return
+  const { context } = await $.session.usage()
+  if ((context.percent ?? 0) < compactAt || busy()) return
+  const instructions = 'Keep in full: open topics, what each session is doing, what the owner decided or asked for, promises made to them, and the next step.'
+  await $.session.compact({ instructions }).catch(error => $.ui.log(`not compacted: ${error}`, { to: 'debug' }))
+}
+
 async function attach($: EngineInterface): Promise<void> {
   if (attached || !(await isMine($)) || attached) return
   attached = true
@@ -169,6 +182,7 @@ async function attach($: EngineInterface): Promise<void> {
 
 export const register: Register = (on, options) => {
   target = String(options.session ?? 'ORCHESTRATOR')
+  compactAt = Number(options.compact_at ?? 0) || 0
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -210,6 +224,7 @@ export const register: Register = (on, options) => {
     }
     flush($)
     void attach($)
+    if (e.agentId === undefined && compactAt) $.clock.after(QUIET_MS, () => shorten($))
     return next(e)
   })
 }

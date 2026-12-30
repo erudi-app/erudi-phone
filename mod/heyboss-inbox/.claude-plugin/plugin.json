@@ -1,7 +1,7 @@
 {
   "name": "heyboss-inbox",
   "version": "0.1.0",
-  "description": "Puts the owner's iMessages into one Claude Code session as soon as they arrive.",
+  "description": "Puts the owner's iMessages and phone calls into one Claude Code session as soon as they arrive.",
   "license": "MIT",
   "userConfig": {
     "session": {
@@ -9,6 +9,12 @@
       "title": "Session name",
       "description": "Only the session with this name receives the messages.",
       "default": "ORCHESTRATOR"
+    },
+    "compact_at": {
+      "type": "number",
+      "title": "Compact at",
+      "description": "Compacts that session when it is idle and its context window is this full, in percent, so that it answers faster on the phone. 0 never does.",
+      "default": 0
     }
   }
 }

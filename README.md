@@ -79,8 +79,8 @@ What leaves your Mac: your voice goes to Mistral while you speak, and the agent'
 | `greeting` | Said at once when you call |
 | `record_calls` | Keeps your side of the calls on disk. Off by default |
 
-A long conversation makes the agent slower to answer: compact it before calling.
+A long conversation makes the agent slower to answer. With the mod's option `compact_at`, its session is compacted when idle and that full, in percent: 20 works well with a context window of a million tokens.
 
 ## Development
 
-`cargo test` sends no real message. `src/core.rs` holds the behaviour and knows nothing about macOS; `src/imessage.rs` reads and sends; `src/service.rs` runs in the background.
+`cargo test` sends no real message, and `claude plugin test mod/heyboss-inbox` checks the mod. `src/core.rs` holds the behaviour and knows nothing about macOS; `src/imessage.rs` reads and sends; `src/service.rs` runs in the background.
