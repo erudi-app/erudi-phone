@@ -40,8 +40,8 @@ function spoken(words: Words, turn: number, byOwner: boolean, language: string |
   if (words.just_said) notes.push(`You have just said "${words.just_said}" while they waited: go straight to the answer, without another small word.`)
   if (words.unreadable) notes.push('They spoke, but it could not be transcribed: ask them to say it again.')
   if (words.opening_not_said && !byOwner) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
-  if (words.waiting) notes.push('You are waiting for them. If these words are not for you, or they are not back yet, reply with [wait] and nothing else.')
-  else notes.push('If they ask you to wait, however they put it, answer in a few words and end with [wait]; then carry on with your work, if any, without talking.')
+  if (words.waiting) notes.push('You are waiting for them. If these words are not for you, reply with [wait] and nothing else. If they tell you to go on waiting, say so in a few words, then [wait].')
+  else notes.push('If they ask you to wait, however they put it, always confirm it aloud ("Okay, I\'ll wait.") and end with [wait]; then carry on with your work, if any, without talking.')
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,

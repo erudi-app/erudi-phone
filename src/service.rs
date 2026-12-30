@@ -177,7 +177,7 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
         core.say_live(json!({"call": "ended"}));
         drop(in_call);
         let at = core::iso(Mac { gate: None }.now());
-        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "called_by": by, "ended_at": at, "cost_usd": tools.cost(), "transcript": talk.transcript()})) {
+        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "called_by": by, "ended_at": at, "cost_usd": tools.cost(), "voice_trouble": tools.trouble(), "transcript": talk.transcript()})) {
             eprintln!("end of call: {e:#}");
         }
     });

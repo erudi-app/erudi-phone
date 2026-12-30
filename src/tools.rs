@@ -34,6 +34,8 @@ pub struct CallTools {
     whisper: Mutex<Option<Recognizer>>,
     level: Mutex<Level>,
     characters: AtomicUsize,
+    /// Why the plain voice of macOS had to be used, if it was.
+    trouble: Mutex<Option<String>>,
     /// Sentences known in advance, already turned into sound.
     prepared: Mutex<HashMap<String, Vec<f32>>>,
     samples: AtomicUsize,
@@ -65,7 +67,7 @@ impl CallTools {
         let whisper = if live.is_none() { Some(Recognizer::start(config)?) } else { None };
         Ok(Self {
             config: config.clone(), voice: Voice::new(config)?, live: Mutex::new(live.map(Arc::new)), next: Arc::default(), connecting: Arc::default(),
-            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), prepared: Mutex::default(), asides: AtomicUsize::new(0), samples: AtomicUsize::new(0),
+            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), trouble: Mutex::default(), prepared: Mutex::default(), asides: AtomicUsize::new(0), samples: AtomicUsize::new(0),
             kept: config.record_calls.then(folder).transpose()?, turn: AtomicUsize::new(0),
         })
     }
@@ -122,6 +124,10 @@ impl CallTools {
             }
             connecting.store(false, Ordering::SeqCst);
         });
+    }
+
+    pub fn trouble(&self) -> Option<String> {
+        self.trouble.lock().unwrap().clone()
     }
 
     pub fn cost(&self) -> f64 {
@@ -214,6 +220,7 @@ impl Tools for CallTools {
             // Better a plain voice than a missing sentence.
             Err(e) if !begun => {
                 eprintln!("voice: {e:#}, using the one of macOS");
+                self.trouble.lock().unwrap().get_or_insert(format!("{e:#}"));
                 Voice::mac(&self.config).say(text, false, sound)
             }
             other => other,

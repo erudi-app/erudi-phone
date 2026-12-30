@@ -294,6 +294,8 @@ impl Conversation {
                 self.queue(&mut turn, last);
             }
             turn.written = true;
+            // Nothing but the mark: nothing to hear, and the next words are not the rest of these.
+            turn.noticed |= turn.written_text.trim() == WAIT_MARK;
             turn.asked_at = None;
             turn.away.get_or_insert((Instant::now(), false));
         } else if step && !turn.done && turn.away.is_none() {
@@ -458,6 +460,16 @@ impl Conversation {
     fn owner_said(&self, text: &str, unreadable: bool, voiced: Duration) {
         let mut turn = self.turn.lock().unwrap();
         let text = text.trim();
+        if turn.away.is_some() && text.is_empty() {
+            // A noise while waiting is nobody's business. What was being said goes on.
+            for piece in turn.held.take().unwrap_or_default() {
+                self.queue(&mut turn, piece);
+            }
+            return;
+        }
+        if turn.away.is_some_and(|(_, called)| !called) && !turn.noticed && !text.is_empty() {
+            turn.away = None; // they went on talking before they heard that we wait
+        }
         let mut held = turn.held.take().unwrap_or_default();
         if !text.is_empty() {
             held.append(&mut turn.unsaid);
@@ -950,10 +962,27 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert!(c.talk.turn.lock().unwrap().away.is_some());
 
+        c.owner("");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(c.told.lock().unwrap().len(), 2, "a noise is not passed on");
         c.owner("Voilà, c'est bon pour moi.");
-        let n = c.told(3)["answer"].as_u64().unwrap();
+        let told = c.told(3);
+        assert_eq!((told["said"].as_str(), told["continued"].is_null()), (Some("Voilà, c'est bon pour moi."), true), "not glued to what was overheard");
+        let n = told["answer"].as_u64().unwrap();
         c.agent(n, "Great, where were we? ");
         assert!(c.talk.turn.lock().unwrap().away.is_none());
+    }
+
+    #[test]
+    fn someone_who_goes_on_before_the_confirmation_is_not_away() {
+        let c = call("Hi.");
+        let n = asked(&c);
+        c.agent(n, "Okay, I'll wait. [wait]");
+        assert!(c.talk.turn.lock().unwrap().away.is_some());
+        c.owner("Par contre, réfléchis à ceci.");
+        let told = c.told(2);
+        assert_eq!((told["continued"].as_bool(), told["waiting"].is_null()), (Some(true), true));
+        assert_eq!(told["just_said"], "Ah, well, so", "and the small words are there");
     }
 
     #[test]
