@@ -78,8 +78,16 @@ impl CallTools {
         let (this, opening) = (self.clone(), opening.trim().to_string());
         std::thread::spawn(move || {
             let words = [&this.config.thinking_words, &this.config.listening_words];
+            // An opening is a message like any other: it does not stay on the disk. Only what is said at each call does.
+            let greeting = this.config.greeting.as_deref().map(str::trim) == Some(&opening);
+            let kept: Vec<PathBuf> = words.into_iter().flatten().chain(&this.config.greeting).map(|t| this.file(t.trim())).collect();
+            for old in std::fs::read_dir(state_dir()).into_iter().flatten().flatten().map(|f| f.path()) {
+                if old.file_name().is_some_and(|n| n.to_string_lossy().starts_with("said-")) && !kept.contains(&old) {
+                    let _ = std::fs::remove_file(old);
+                }
+            }
             // One after the other: the service only takes a few requests at a time.
-            let fetched: usize = std::iter::once(&opening).chain(words.into_iter().flatten()).filter(|t| !t.is_empty()).map(|t| this.keep(t) as usize).sum();
+            let fetched: usize = std::iter::once(&opening).chain(words.into_iter().flatten()).filter(|t| !t.is_empty()).map(|t| this.keep(t, *t != opening || greeting) as usize).sum();
             if fetched == 0 {
                 let _ = this.voice.say("Yes.", true, |_| true);
             }
@@ -93,7 +101,7 @@ impl CallTools {
     }
 
     /// True when it had to be asked for.
-    fn keep(&self, text: &str) -> bool {
+    fn keep(&self, text: &str, on_disk: bool) -> bool {
         let file = self.file(text);
         if let Some(bytes) = std::fs::read(&file).ok().filter(|b| !b.is_empty()) {
             let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
@@ -105,7 +113,10 @@ impl CallTools {
         // Not `self.say`: the voice of macOS must not be kept in place of this one.
         match self.voice.say(text, true, |sound| { all.extend(sound); true }) {
             Ok(()) => {
-                let _ = std::fs::write(&file, all.iter().flat_map(|s: &f32| s.to_le_bytes()).collect::<Vec<u8>>());
+                if on_disk {
+                    let whole = file.with_extension("new"); // never half a sound
+                    let _ = std::fs::write(&whole, all.iter().flat_map(|s: &f32| s.to_le_bytes()).collect::<Vec<u8>>()).and_then(|()| std::fs::rename(&whole, &file));
+                }
                 self.prepared.lock().unwrap().insert(text.into(), all);
             }
             Err(e) => eprintln!("preparing the voice: {e:#}"),
@@ -162,7 +173,11 @@ impl Tools for CallTools {
                 Ok(text) => return Ok(text),
                 Err(e) => eprintln!("{e:#}, using Whisper"),
             }
-            *self.live.lock().unwrap() = None; // late words must not end up in the next turn
+            // Late words must not end up in the next turn. A connection made meanwhile has none.
+            let mut current = self.live.lock().unwrap();
+            if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &live)) {
+                *current = None;
+            }
         }
         self.reconnect();
         let mut whisper = self.whisper.lock().unwrap();
@@ -245,7 +260,7 @@ mod tests {
             let player = Arc::new(Player::default());
             let (tx, rx) = std::sync::mpsc::channel();
             let tools = Arc::new(CallTools::new(&config).unwrap());
-            let talk = Conversation::start(player.clone(), tools, String::new(), None, Box::new(move |w| { let _ = tx.send(w); }));
+            let talk = Conversation::start(player.clone(), tools, String::new(), None, None, Box::new(move |w| { let _ = tx.send(w); }));
             let (line, heard) = std::sync::mpsc::channel::<Vec<f32>>();
             let t = talk.clone();
             std::thread::spawn(move || t.listen(&[], &heard, || false));

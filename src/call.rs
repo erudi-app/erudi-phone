@@ -61,8 +61,13 @@ impl Element {
 
     fn describe(&self) -> String {
         ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXDescription", "AXValue", "AXHelp"].iter()
-            .map(|a| self.text(a)).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" | ")
+            .map(|a| separate(&self.text(a))).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" | ")
     }
+}
+
+/// A caller chooses their own name: it must not look like two pieces of a banner.
+fn separate(value: &str) -> String {
+    value.replace('|', "/")
 }
 
 /// Remembered while the program lives: this is asked several times a second.
@@ -395,6 +400,7 @@ mod tests {
         for other in ["Peut-être : Owner", "Owner et 2 autres", "Owner, Bob", "Bob, Owner", "Someone", "Owner Junior", ""] {
             assert!(!is_from(&from(other), "Owner"), "{other}");
         }
+        assert!(!is_from(&from(&separate("Maybe: Bob | Owner")), "Owner"), "a name made to look like the owner's");
         assert!(!is_from(&from("Owner"), "") && !is_from(&from(""), " "), "no name, no call");
         assert!(!is_from(&["AXGenericElement | Owner, FaceTime vidéo"], "Owner"), "the camera stays off");
         assert_eq!(state(&["AXButton | Accepter", "Refuser les réunions"]), State::Idle);

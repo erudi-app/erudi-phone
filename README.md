@@ -75,6 +75,7 @@ What leaves your Mac: your voice goes to Mistral while you speak, and the agent'
 | `call_model` | Claude model used during calls only. A fast one makes the conversation more natural |
 | `thinking_words`, `listening_words` | Short takes said while the agent prepares its answer, after a question or anything else. With ElevenLabs, `[quick breath in] Uh, so...` is a real breath |
 | `fillers` | Said when an answer takes very long |
+| `away_words` | When you have asked the agent to wait: said after a minute, then before hanging up a minute later |
 | `answer_calls_from` | Your name exactly as FaceTime shows it. Only that caller is picked up, and only for audio. Nobody is when it is missing |
 | `greeting` | Said at once when you call |
 | `record_calls` | Keeps your side of the calls on disk. Off by default |

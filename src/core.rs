@@ -104,6 +104,8 @@ pub struct Core {
     /// What happens during a call goes straight to the listener and is not kept.
     live: Mutex<VecDeque<Value>>,
     live_changed: Condvar,
+    /// How the call began, for a listener that comes back in the middle of it.
+    started: Mutex<Value>,
     call: Mutex<Option<Arc<Conversation>>>,
 }
 
@@ -175,7 +177,7 @@ impl Core {
         // Whatever was leaving when the program stopped has an unknown outcome.
         db.execute("UPDATE sends SET state='uncertain' WHERE state='sending'", [])?;
         Ok(Self { db: Mutex::new(db), changed: Condvar::new(), sending: Mutex::new(()), phone, host, sender, account, reminder,
-            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), ready: AtomicBool::new(false), live: Mutex::default(), live_changed: Condvar::new(), call: Mutex::default() })
+            receiving: AtomicBool::new(true), listening: AtomicBool::new(false), calling: AtomicBool::new(false), ready: AtomicBool::new(false), live: Mutex::default(), live_changed: Condvar::new(), started: Mutex::default(), call: Mutex::default() })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -543,6 +545,9 @@ impl Core {
 
     /// What happens in a call. It has its own way to the agent: a busy database must not slow a conversation down.
     pub fn say_live(&self, value: Value) {
+        if value["call"] == "started" {
+            *self.started.lock().unwrap() = value.clone();
+        }
         self.live.lock().unwrap().push_back(value);
         self.live_changed.notify_all();
     }
@@ -551,7 +556,10 @@ impl Core {
     pub fn listen_live(&self, mut emit: impl FnMut(&Value) -> bool, stop: impl Fn() -> bool) {
         let mut live = self.live.lock().unwrap();
         if self.call().is_some() && !live.iter().any(|v| v["call"] == "started") {
-            live.push_front(json!({"call": "started", "resumed": true}));
+            let mut started = self.started.lock().unwrap().clone();
+            started["call"] = "started".into();
+            started["resumed"] = true.into();
+            live.push_front(started);
         }
         while !stop() {
             let Some(next) = live.front().cloned() else {

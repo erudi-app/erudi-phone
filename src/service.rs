@@ -147,9 +147,9 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
         tools.prepare(&opening);
     }
     let c = core.clone();
-    let talk = Conversation::start(player, tools.clone(), opening, config.fillers.clone(), Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
+    let talk = Conversation::start(player, tools.clone(), opening, config.fillers.clone(), config.away_words.clone(), Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
-    core.say_live(json!({"call": "started", "by": by, "answer_in": config.answer_in}));
+    core.say_live(json!({"call": "started", "by": by, "answer_in": config.answer_in, "model": config.call_model}));
     let lost = config.lost_agent.clone().unwrap_or_else(|| "I have lost the connection with the agent. I am hanging up, please send a message.".into());
     let (core, by) = (core.clone(), by.to_string());
     std::thread::spawn(move || {

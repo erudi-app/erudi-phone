@@ -46,6 +46,8 @@ pub struct Config {
     pub listening_words: Vec<String>,
     /// Model used during calls only: a faster one makes the conversation more natural.
     pub call_model: Option<String>,
+    /// When you have asked it to wait: said after a minute, then before hanging up, a minute later.
+    pub away_words: Option<Vec<String>>,
     /// Said before hanging up when the agent has gone.
     pub lost_agent: Option<String>,
     /// How expressive the Mistral voice is, from 1 to 4.
