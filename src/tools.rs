@@ -84,11 +84,15 @@ impl CallTools {
         });
     }
 
-    /// True when it had to be asked for.
-    fn keep(&self, text: &str) -> bool {
+    fn file(&self, text: &str) -> PathBuf {
         let mut hash = DefaultHasher::new();
         (&self.voice, text).hash(&mut hash);
-        let file = state_dir().join(format!("said-{:016x}.pcm", hash.finish()));
+        state_dir().join(format!("said-{:016x}.pcm", hash.finish()))
+    }
+
+    /// True when it had to be asked for.
+    fn keep(&self, text: &str) -> bool {
+        let file = self.file(text);
         if let Some(bytes) = std::fs::read(&file).ok().filter(|b| !b.is_empty()) {
             let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             self.prepared.lock().unwrap().insert(text.into(), samples);
@@ -191,8 +195,8 @@ impl Tools for CallTools {
         let word = words.get(self.asides.fetch_add(1, Ordering::Relaxed) % words.len().max(1))?;
         let sound = self.prepared.lock().unwrap().get(word.as_str()).cloned()?;
         // Without its directions to the voice: "[inhales]".
-        let (breath, text) = word.trim().strip_prefix('[').and_then(|w| w.split_once(']')).map_or((false, word.trim()), |(_, text)| (true, text.trim()));
-        Some((text.into(), small_words(sound, breath)))
+        let text: Vec<&str> = word.split('[').map(|part| part.split_once(']').map_or(part, |(_, text)| text).trim()).filter(|t| !t.is_empty()).collect();
+        Some((text.join(" "), small_words(sound, word.contains("[inhale") || word.contains("[breath"))))
     }
 
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {
@@ -270,6 +274,17 @@ mod tests {
                 if frame.iter().all(|s| s.abs() < 0.01) { run += 10 } else { if run >= 120 { blanks.push(run) } run = 0 }
             }
             println!("round {round}: first sound {:?} ms, {:.1} s, blanks {blanks:?} = {} ms", first.unwrap().as_millis(), all.len() as f32 / 48_000.0, blanks.iter().sum::<i32>());
+        }
+    }
+
+    /// Where the small words are kept, to put a chosen take there (48 kHz, 32-bit float).
+    #[test]
+    #[ignore]
+    fn where_small_words_are_kept() {
+        let config = crate::config::load().unwrap();
+        let tools = CallTools::new(&config).unwrap();
+        for text in config.thinking_words.iter().chain(&config.listening_words) {
+            println!("KEPT\t{}\t{text}", tools.file(text).display());
         }
     }
 

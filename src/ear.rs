@@ -14,6 +14,8 @@ const PAUSE: usize = 10;
 const SILENCE: usize = 16;
 /// Silence that ends it anyway.
 const END: usize = 110;
+/// After a pause, this much voice is not a click.
+const RESUMES: usize = 3;
 /// This much voice is someone who wants to speak, not an "ok" or a "hmm".
 const INSISTS: usize = 25;
 /// Nobody talks for 30 s without the shortest pause: this is a noise. What there is is transcribed, and listening starts again.
@@ -29,6 +31,8 @@ pub enum Heard {
     Speech(Vec<f32>),
     /// Everything said so far in this turn. It may go on.
     Pause(Vec<f32>),
+    /// They go on after a pause, in the same turn.
+    Resumes,
     /// They have been talking for more than a word.
     Insists,
     /// Quiet for that long. If the sentence is complete, `finish` must be called.
@@ -92,6 +96,8 @@ pub struct Ear {
     /// Frames since the last pause.
     breathless: usize,
     talking: bool,
+    /// Frames of voice since the last pause, until it is certain that they go on.
+    again: Option<usize>,
     /// How much of the turn has been given as `Speech`.
     given: usize,
 }
@@ -162,12 +168,22 @@ impl Ear {
         if loud {
             self.quiet = 0;
             self.voiced += 1;
+            if let Some(again) = &mut self.again {
+                *again += 1;
+                if *again == RESUMES {
+                    self.again = None;
+                    if self.voiced != INSISTS {
+                        return Some(Heard::Resumes);
+                    }
+                }
+            }
             return (self.voiced == INSISTS).then_some(Heard::Insists);
         }
         self.quiet += 1;
         match self.quiet {
             PAUSE => {
                 self.breathless = 0;
+                self.again = Some(0);
                 Some(Heard::Pause(self.turn.clone()))
             }
             END => {
@@ -193,6 +209,7 @@ impl Ear {
     pub fn finish(&mut self) {
         self.turn.clear();
         self.given = 0;
+        self.again = None;
         (self.talking, self.loud, self.quiet, self.breathless) = (false, 0, 0, 0);
     }
 }
@@ -231,7 +248,7 @@ mod tests {
         (0..RATE / 1000 * ms).map(|i| (i as f32 * 0.05).sin() * level).collect()
     }
     fn names(heard: &[Heard]) -> Vec<&'static str> {
-        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::Insists => Some("insists"), Heard::Silence(_) => Some("silence"), Heard::End => Some("end"), Heard::Speech(_) => None }).fold(Vec::new(), |mut all, name| { if all.last() != Some(&name) { all.push(name) } all })
+        heard.iter().filter_map(|h| match h { Heard::Start => Some("start"), Heard::Pause(_) => Some("pause"), Heard::Insists => Some("insists"), Heard::Resumes => Some("resumes"), Heard::Silence(_) => Some("silence"), Heard::End => Some("end"), Heard::Speech(_) => None }).fold(Vec::new(), |mut all, name| { if all.last() != Some(&name) { all.push(name) } all })
     }
 
     #[test]
@@ -240,7 +257,7 @@ mod tests {
         let audio = [sound(500, 0.0), sound(600, 0.004), sound(400, 0.0), sound(600, 0.004), sound(1000, 0.0)].concat();
         // Fed in odd pieces, as an audio device does.
         let heard: Vec<Heard> = audio.chunks(501).flat_map(|c| ear.hear(c)).collect();
-        assert_eq!(names(&heard), ["start", "insists", "pause", "silence", "pause", "silence"]);
+        assert_eq!(names(&heard), ["start", "insists", "pause", "silence", "resumes", "pause", "silence"]);
         let last = heard.iter().rposition(|h| matches!(h, Heard::Pause(_))).unwrap();
         let Heard::Pause(all) = &heard[last] else { unreachable!() };
         let live: Vec<f32> = heard[..last].iter().flat_map(|h| if let Heard::Speech(s) = h { s.clone() } else { vec![] }).collect();
@@ -269,6 +286,7 @@ mod tests {
                             Heard::Pause(_) => out.push(format!("pause {:.2}", i as f32 / 50.0)),
                             Heard::Start => out.push(format!("START {:.2}", i as f32 / 50.0)),
                             Heard::Insists => out.push(format!("insists {:.2}", i as f32 / 50.0)),
+                            Heard::Resumes => out.push(format!("resumes {:.2}", i as f32 / 50.0)),
                             Heard::End => out.push(format!("end {:.2}", i as f32 / 50.0)),
                         }
                     }

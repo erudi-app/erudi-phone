@@ -249,7 +249,7 @@ pub fn small_words(mut samples: Vec<f32>, breath: bool) -> Vec<f32> {
         let peak = |part: &[f32]| part.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         let (its, voice) = (peak(&samples[..end]), peak(&samples[end..]));
         if its > 0.0 {
-            let louder = (voice * 0.3 / its).clamp(1.0, 4.0);
+            let louder = (voice * 0.2 / its).clamp(1.0, 4.0);
             samples[..end].iter_mut().for_each(|s| *s *= louder);
         }
     }

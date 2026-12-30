@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// Said when the agent has been silent for that long. It is asked to announce its own searches: this is the safety net.
 /// Counted from the last sound: the small words have been said by then.
-const FILLERS_AFTER: [f32; 3] = [3.0, 15.0, 40.0];
+const FILLERS_AFTER: [f32; 3] = [5.0, 15.0, 40.0];
 const FILLERS: [&str; 3] = ["One moment, let me check.", "Still looking.", "Still here, this is taking a while."];
 
 /// Words of someone who listens, not of someone who wants to speak.
@@ -24,14 +24,15 @@ fn only_listening(text: &str) -> bool {
 const PATIENCE: Duration = Duration::from_millis(480);
 
 /// A breath is taken by then when the sentence sounds finished, even if it is not certain yet: it disturbs nobody if they go on.
-const BREATHES_IN: Duration = Duration::from_millis(300);
+const BREATHES_IN: Duration = Duration::from_millis(440);
 
 /// Has the owner finished? `ended` is what the voice and the meaning say (nothing when unknown), the final mark is a second opinion.
 /// A mistake is cheap: nothing is heard of the answer for another second, and if they go on the pieces are put back together.
 fn has_finished(words: Option<&str>, ended: Option<bool>, quiet: Duration) -> bool {
     match (words, ended) {
         (None, _) => true,
-        (_, Some(true)) => true,
+        // Seen on real calls: the voice sounds done, but the words stop at "from your,".
+        (Some(words), Some(true)) => finished(words) || quiet >= PATIENCE * 3,
         (Some(words), None) => quiet >= PATIENCE && finished(words),
         (Some(words), Some(false)) => quiet >= PATIENCE * 2 && finished(words),
     }
@@ -237,6 +238,7 @@ impl Conversation {
                 for event in ear.hear(part) {
                     match event {
                         Heard::Start => self.may_interrupt(),
+                        Heard::Resumes => self.goes_on(),
                         Heard::Insists => self.interrupted(),
                         Heard::Speech(sound) => self.tools.hear(&sound),
                         // Transcribed during the pause: when it turns out to be the end, the text is already there.
@@ -284,14 +286,22 @@ impl Conversation {
     fn may_interrupt(&self) {
         let mut turn = self.turn.lock().unwrap();
         turn.talking = true;
-        if turn.begun.take().is_some() {
-            self.player.cut(); // they were not done
+        if !self.player.answering() {
+            self.player.cut(); // small words never talk over the owner
         }
         if turn.done && turn.waiting.is_empty() && !self.player.busy() {
             drop(turn);
             self.interrupted();
         } else {
             self.player.lower(true);
+        }
+    }
+
+    /// They were not done after all: the small words stop at once, and others will come at the real end.
+    fn goes_on(&self) {
+        let mut turn = self.turn.lock().unwrap();
+        if turn.begun.take().is_some() && !self.player.answering() {
+            self.player.cut();
         }
     }
 
@@ -439,7 +449,8 @@ impl Conversation {
     /// Waits until everything has been said, then for a silence. False if the owner talks: they are not done.
     pub fn goodbye(&self, quiet: Duration) -> bool {
         let (round, asked) = {
-            let turn = self.turn.lock().unwrap();
+            let mut turn = self.turn.lock().unwrap();
+            turn.asked_at = None; // nothing is being looked for
             if turn.held.is_some() {
                 return false;
             }
@@ -822,11 +833,17 @@ mod tests {
         asked(&c);
         *c.tools.0.lock().unwrap() = vec!["Bon, réfléchis bien."];
         c.sound(700, 0.004);
+        c.sound(240, 0.0);
         until(|| c.talk.turn.lock().unwrap().held.is_some());
-        c.talk.breathe_in("Bon, réfléchis bien.");
-        assert!(c.talk.player.busy());
-        c.talk.may_interrupt();
-        assert!(!c.talk.player.busy());
+        for _ in 0..2 {
+            // Twice: the second time, it came no more.
+            c.talk.breathe_in("Bon, réfléchis bien.");
+            assert!(c.talk.player.busy());
+            c.sound(200, 0.004);
+            until(|| !c.talk.player.busy());
+            c.sound(240, 0.0);
+            std::thread::sleep(Duration::from_millis(100));
+        }
         c.sound(1000, 0.0);
         assert_eq!(c.told(2)["just_said"], "Ah, well, so");
         assert!(c.talk.player.busy());
@@ -845,7 +862,8 @@ mod tests {
     #[test]
     fn the_voice_and_the_final_mark_both_count() {
         let ms = Duration::from_millis;
-        assert!(has_finished(Some("Vas-y"), Some(true), ms(320)), "sounds finished, whatever the mark");
+        assert!(has_finished(Some("Vas-y."), Some(true), ms(320)));
+        assert!(!has_finished(Some("Get rid of the words from your,"), Some(true), ms(960)) && has_finished(Some("Vas-y"), Some(true), ms(1440)), "no final mark: a little longer");
         assert!(!has_finished(Some("J'ai peur."), Some(false), ms(500)) && has_finished(Some("J'ai peur."), Some(false), ms(960)), "sounds unfinished: a little longer");
         assert!(!has_finished(Some("Allô ?"), None, ms(320)) && has_finished(Some("Allô ?"), None, ms(480)), "too short to tell");
         assert!(!has_finished(Some("c'est juste que"), Some(false), ms(2000)));
