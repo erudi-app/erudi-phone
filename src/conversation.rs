@@ -58,6 +58,15 @@ fn trailing(text: &str) -> bool {
     text.is_empty() || text.ends_with([',', '\u{2026}']) || text.ends_with("..")
 }
 
+/// Someone telling a story puts full stops everywhere. Past this much voice, or once they have been cut short, a full stop needs a longer silence.
+/// Seen on a real call: 8 turns out of 18 were passed on too early, up to four times in a row. A question still gets its answer at once.
+const STORY: Duration = Duration::from_secs(6);
+const MORE_PATIENCE: Duration = Duration::from_millis(950);
+
+fn may_go_on(words: &str, quiet: Duration, voiced: Duration, cut_short: bool) -> bool {
+    (cut_short || voiced >= STORY) && quiet < MORE_PATIENCE && !words.trim_end().ends_with('?')
+}
+
 /// Has the owner finished? `ended` is what the voice and the meaning say (nothing when unknown), the final mark is a second opinion.
 /// A mistake is cheap: nothing is heard of the answer for another second, and if they go on the pieces are put back together.
 fn has_finished(words: Option<&str>, ended: Option<bool>, quiet: Duration) -> bool {
@@ -148,6 +157,8 @@ struct Turn {
     /// What the agent has written in this answer, to find its mark, and what it wrote after it: kept until they are back.
     written_text: String,
     unsaid: Vec<String>,
+    /// The last words turned out to be the rest of the ones before: they had been passed on too early.
+    cut_short: bool,
     /// They did not come back.
     left: bool,
     sentences: Sentences,
@@ -180,7 +191,7 @@ impl Conversation {
     /// `tell` passes the owner's words to the agent.
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, fillers: Option<Vec<String>>, away_words: Option<Vec<String>>, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<()>();
-        let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, begun: None, quiet: Duration::ZERO, away: None, overheard: false, written_text: String::new(), unsaid: Vec::new(), left: false, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
+        let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, begun: None, quiet: Duration::ZERO, away: None, overheard: false, written_text: String::new(), unsaid: Vec::new(), cut_short: false, left: false, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
         let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), fillers: fillers.unwrap_or_else(|| FILLERS.map(String::from).to_vec()), away_words: away_words.filter(|w| w.len() == 2).unwrap_or_else(|| AWAY_WORDS.map(String::from).to_vec()), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
@@ -370,6 +381,10 @@ impl Conversation {
                             {
                                 if let Some(words) = words.as_deref().filter(|w| !trailing(w) && ear.voiced() >= REAL_WORDS) {
                                     self.breathe_in(words, quiet);
+                                }
+                                let cut_short = self.turn.lock().unwrap().cut_short;
+                                if words.as_deref().is_some_and(|w| may_go_on(w, quiet, ear.voiced(), cut_short)) {
+                                    continue;
                                 }
                                 if has_finished(words.as_deref(), self.tools.ended(), quiet) {
                                     ear.finish();
@@ -563,6 +578,7 @@ impl Conversation {
         if !words["continued"].is_boolean() && !text.is_empty() {
             turn.said = text.into();
         }
+        turn.cut_short = words["continued"].is_boolean();
         turn.noticed = false;
         turn.asked += 1; // whatever is still coming answers something older
         turn.done = false;
@@ -1103,6 +1119,28 @@ mod tests {
         assert!(!c.talk.left_alone());
         until(|| said(AWAY_WORDS[1]));
         until(|| c.talk.left_alone());
+    }
+
+    #[test]
+    fn a_story_with_full_stops_is_not_cut_at_each_of_them() {
+        let ms = Duration::from_millis;
+        let (short, long) = (ms(2000), ms(9000));
+        assert!(!may_go_on("Vas-y.", ms(480), short, false), "a short sentence is answered at once");
+        assert!(may_go_on("Il a fini.", ms(480), long, false) && !may_go_on("Il a fini.", ms(950), long, false));
+        assert!(may_go_on("Et voilà.", ms(480), short, true), "they have just been cut short");
+        assert!(!may_go_on("Ça te va ?", ms(320), long, true), "a question waits for its answer");
+
+        let c = call("Hi.");
+        asked(&c);
+        c.owner("La suite.");
+        assert_eq!(c.told(2)["continued"], true);
+        *c.tools.0.lock().unwrap() = vec!["Et encore."];
+        c.sound(700, 0.004);
+        c.sound(800, 0.0);
+        std::thread::sleep(ms(150));
+        assert_eq!(c.told.lock().unwrap().len(), 2, "more patient now");
+        c.sound(400, 0.0);
+        assert_eq!(c.told(3)["said"], "Raconte. La suite. Et encore.");
     }
 
     #[test]

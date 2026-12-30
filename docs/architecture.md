@@ -43,13 +43,13 @@ sequenceDiagram
   P->>C: the running answer is interrupted
 ```
 
-**Have you finished?** Three signals decide: how long it has been quiet, whether the transcript ends like a sentence, and what the live recogniser thinks. A finished sentence is passed on after about half a second, an unfinished one after up to 2.2 seconds. A wrong guess is cheap: if you go on before hearing the answer, it is dropped and your words are glued back together.
+**Have you finished?** Three signals decide: how long it has been quiet, whether the transcript ends like a sentence, and what the live recogniser thinks. A finished sentence is passed on after about half a second, an unfinished one after up to 2.2 seconds. In a long story, or once you have been cut short, a full stop needs a whole second. A question does not. A wrong guess is cheap: if you go on before hearing the answer, it is dropped and your words are glued back together.
 
 **Is it an interruption?** Any voice makes the agent speak lower. Half a second of voice, more than two words, or "stop" makes it stop. "Ok" and "mm-hm" do not. The agent is told what you did not hear.
 
 **Waiting.** The agent ends its answer with `[wait]` when you ask it to hold on, so it understands any wording. The mark is never read aloud. While waiting, what it hears is still passed on with a note, and it answers only if you were talking to it.
 
-**During the call only,** the plugin sends the session's requests to `call_model` at low effort, and asks for answers without thinking first.
+**During the call only,** the plugin sends the session's requests to `call_model`, and asks for answers without thinking first.
 
 ## Where things are
 

@@ -199,7 +199,8 @@ export const register: Register = (on, options) => {
     if (e.agentId !== undefined || !call) return yield* next(e)
     const { answer, model } = call
     answering = { turnId: e.turnId, answer }
-    const stream = next({ ...e, effort: 'low', ...(model ? { model } : {}) })
+    // The effort is left alone: asking for 'low' made the model think first in half of its answers, against 4 in 44 without.
+    const stream = next({ ...e, ...(model ? { model } : {}) })
     while (true) {
       const { value, done } = await stream.next()
       if (done) {

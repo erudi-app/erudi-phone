@@ -14,9 +14,16 @@ What you feel on the phone is the time between your last word and the first soun
 
 ## The model is what matters
 
-**Thinking.** In one call, first sentences took 1.4 to 6 s, because the model thought before nearly every answer. The plugin now asks it to write at once.
+**Thinking.** In our first calls, sentences started after 1.4 to 6 s, because the model thought before nearly every answer. Asking it to write at once was not enough, and asking for less effort made it worse. Sonnet, with about 230,000 tokens of conversation:
 
-**Which model.** First words with about 95,000 tokens of conversation, low effort, and no thinking:
+| Effort | Thought first | First words, on average |
+|---|---|---|
+| Changed to `low` for the call | 6 times out of 12 | 1.8 s |
+| Left as in the session (`high`) | 4 times out of 44 | 1.1 s |
+
+So the plugin changes the model during a call, and leaves the effort alone.
+
+**Which model.** First words with about 95,000 tokens of conversation and no thinking:
 
 | Model | First words |
 |---|---|
