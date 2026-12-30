@@ -8,8 +8,9 @@ const FRAME: usize = RATE / 50; // 20 ms
 const START: usize = 6;
 /// A pause long enough to start transcribing, in case it is the end.
 const PAUSE: usize = 10;
-/// Silence that ends a turn when the sentence is complete.
-const SILENCE: usize = 45;
+/// Silence after which a complete sentence is passed on. Short, because nothing is heard of the answer for another second or two:
+/// if the owner goes on in the meantime, the pieces are put back together.
+const SILENCE: usize = 24;
 /// Silence that ends it anyway.
 const END: usize = 110;
 /// This much voice is someone who wants to speak, not an "ok" or a "hmm".

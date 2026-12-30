@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Cuts a stream of text into pieces worth saying. The first one is short, so that the answer starts early.
@@ -43,7 +43,7 @@ impl Sentences {
         let mut all = self.text.char_indices().peekable();
         while let Some((at, c)) = all.next() {
             let Some((next, after)) = all.peek().copied() else { return (c == '\n').then_some(at + 1) };
-            let enough = self.text[..at].chars().count() >= if self.first_said { 80 } else { 10 };
+            let enough = self.text[..at].chars().count() >= if self.first_said { 160 } else { 25 };
             if c == '\n' || (after.is_whitespace() && (matches!(c, '.' | '!' | '?' | '…' | ':') || (enough && matches!(c, ',' | ';')))) {
                 return Some(next);
             }
@@ -156,10 +156,35 @@ impl Pcm24 {
 }
 
 struct Piece {
+    id: u64,
     text: String,
     samples: VecDeque<f32>,
+    /// Silence at the end so far: played if more sound follows, shortened if this is the end.
+    quiet: Vec<f32>,
     played: usize,
     complete: bool,
+}
+
+/// Below this there is no voice.
+const SILENT: f32 = 0.008;
+/// Left between two pieces, in place of what the voice service puts around them.
+const BREATH: usize = crate::ear::RATE / 7;
+
+/// The voice stops for up to 0.7 s between two sentences, which sounds like a machine reading. Short pauses stay as they are.
+fn shorter(quiet: &[f32]) -> Vec<f32> {
+    const KEPT: usize = crate::ear::RATE / 10;
+    if quiet.len() <= KEPT {
+        return quiet.to_vec();
+    }
+    let half = (KEPT + (quiet.len() - KEPT) / 4) / 2;
+    [&quiet[..half], &quiet[quiet.len() - half..]].concat()
+}
+
+/// Separates what was heard from what was not, at the beginning of the sentence that was cut.
+fn split_heard(text: &str, heard: usize) -> (String, String) {
+    let upto = text.char_indices().nth(heard).map_or(text.len(), |(i, _)| i);
+    let start = text[..upto].rmatch_indices(['.', '!', '?', '…', ':']).map(|(i, c)| i + c.len()).find(|i| text[*i..].starts_with(' ')).unwrap_or(0);
+    (text[..start].trim().into(), text[start..].trim().into())
 }
 
 /// While the owner makes a sound that may or may not be an interruption.
@@ -172,6 +197,7 @@ const FADE: usize = crate::ear::RATE / 4;
 #[derive(Default)]
 pub struct Player {
     pieces: Mutex<VecDeque<Piece>>,
+    last: AtomicU64,
     said: Mutex<Vec<String>>,
     /// The end of a sentence cut short, getting quieter.
     fading: Mutex<VecDeque<f32>>,
@@ -188,26 +214,44 @@ impl Default for Volume {
 }
 
 impl Player {
-    pub fn announce(&self, text: &str) {
-        self.pieces.lock().unwrap().push_back(Piece { text: text.into(), samples: VecDeque::new(), played: 0, complete: false });
+    /// The next thing to be said. Its sound is added under the number returned.
+    pub fn announce(&self, text: &str) -> u64 {
+        let id = self.last.fetch_add(1, Ordering::Relaxed);
+        self.pieces.lock().unwrap().push_back(Piece { id, text: text.into(), samples: VecDeque::new(), quiet: Vec::new(), played: 0, complete: false });
+        id
     }
 
-    /// Adds sound to the last announced piece. False when it was cut meanwhile.
-    pub fn add(&self, samples: Vec<f32>) -> bool {
+    /// False when it was cut meanwhile.
+    pub fn add(&self, id: u64, samples: &[f32]) -> bool {
         let mut pieces = self.pieces.lock().unwrap();
-        match pieces.back_mut().filter(|p| !p.complete) {
-            Some(piece) => {
-                piece.samples.extend(samples);
-                true
+        let Some(piece) = pieces.iter_mut().find(|p| p.id == id && !p.complete) else { return false };
+        for part in samples.chunks(crate::ear::RATE / 200) {
+            if part.iter().all(|s| s.abs() < SILENT) {
+                piece.quiet.extend(part);
+            } else {
+                let quiet = std::mem::take(&mut piece.quiet);
+                if piece.played + piece.samples.len() > 0 {
+                    piece.samples.extend(shorter(&quiet));
+                }
+                piece.samples.extend(part);
             }
-            None => false,
         }
+        true
     }
 
-    pub fn complete(&self) {
-        if let Some(piece) = self.pieces.lock().unwrap().back_mut() {
+    pub fn complete(&self, id: u64) {
+        if let Some(piece) = self.pieces.lock().unwrap().iter_mut().find(|p| p.id == id) {
+            if piece.played + piece.samples.len() > 0 {
+                piece.samples.extend(std::iter::repeat_n(0.0, BREATH));
+            }
             piece.complete = true;
         }
+    }
+
+    /// Seconds of sound ready to be played. Nothing when more is on its way.
+    pub fn left(&self) -> Option<f32> {
+        let pieces = self.pieces.lock().unwrap();
+        pieces.iter().all(|p| p.complete).then(|| pieces.iter().map(|p| p.samples.len()).sum::<usize>() as f32 / crate::ear::RATE as f32)
     }
 
     /// Called by the audio device.
@@ -253,7 +297,20 @@ impl Player {
             let length = piece.samples.len().min(FADE);
             *self.fading.lock().unwrap() = piece.samples.iter().take(length).enumerate().map(|(i, s)| s * (1.0 - i as f32 / length as f32)).collect();
         }
-        pieces.drain(..).map(|p| p.text).collect()
+        let mut unheard: Vec<String> = pieces.iter().map(|p| p.text.clone()).collect();
+        if let Some(piece) = pieces.front().filter(|p| p.played > 0) {
+            let all = piece.text.chars().count();
+            // While the end of the sound is unknown, at the usual pace of a voice.
+            let heard = if piece.complete { all * piece.played / (piece.played + piece.samples.len()) } else { piece.played * 16 / crate::ear::RATE };
+            let (heard, rest) = split_heard(&piece.text, heard.min(all));
+            if !heard.is_empty() {
+                self.said.lock().unwrap().push(heard);
+            }
+            unheard[0] = rest;
+        }
+        pieces.clear();
+        unheard.retain(|t| !t.is_empty());
+        unheard
     }
 
     /// Sentences heard in full since the last time.
@@ -307,7 +364,7 @@ mod tests {
     fn speaks_as_soon_as_a_sentence_is_complete() {
         assert_eq!(cut(&["Sal", "ut ! La version 3", ".5 est prête", ". Je liv", "re ?"]), ["Salut !", "La version 3.5 est prête.", "Je livre ?"]);
         assert_eq!(cut(&["Alors, j'ai regardé le journal des erreurs, et tout est bon."]), ["Alors, j'ai regardé le journal des erreurs,", "et tout est bon."]);
-        assert_eq!(cut(&["Oui bien sûr, je m'en occupe."]), ["Oui bien sûr,", "je m'en occupe."], "the answer starts as early as possible");
+        assert_eq!(cut(&["Oui bien sûr, je m'en occupe."]), ["Oui bien sûr, je m'en occupe."], "too short to be said on its own");
         assert!(cut(&["", " \n"]).is_empty());
     }
 
@@ -319,19 +376,48 @@ mod tests {
     #[test]
     fn remembers_what_was_heard() {
         let p = Player::default();
-        for text in ["one", "two", "three"] {
-            p.announce(text);
-            assert!(p.add(vec![0.5; 100]));
-            p.complete();
+        let ids: Vec<u64> = ["one", "two", "three"].iter().map(|t| p.announce(t)).collect();
+        for id in ids.iter().rev() {
+            assert!(p.add(*id, &vec![0.5; 12_000]), "in any order: they are prepared together");
+            p.complete(*id);
         }
-        let mut out = vec![9.0; 300];
-        p.fill(&mut out, 2); // 150 frames: all of "one", half of "two"
+        let mut out = vec![9.0; 2 * (12_000 + BREATH + 6_000)];
+        p.fill(&mut out, 2); // all of "one", half of "two"
         assert_eq!((out[0], out[1], p.take_said(), p.busy()), (0.5, 0.5, vec!["one".to_string()], true));
         assert_eq!(p.cut(), ["two", "three"]);
-        assert!(!p.busy() && p.take_said().is_empty() && !p.add(vec![0.1]), "late sound of a cut answer is dropped");
-        p.fill(&mut out, 2); // the 50 frames left of "two" fade out instead of stopping dead
-        assert!(out[0] > 0.4 && out[50] < out[0] && out[98] < 0.05, "{:?}", &out[..100]);
-        assert!(out[100..].iter().all(|s| *s == 0.0));
+        assert!(!p.busy() && p.take_said().is_empty() && !p.add(ids[2], &[0.1]), "late sound of a cut answer is dropped");
+        let mut out = vec![9.0; 2 * 14_000];
+        p.fill(&mut out, 2); // what was left of "two" fades out instead of stopping dead
+        assert!(out[0] > 0.4 && out[6_000] < 0.4 && out[24_100..].iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn knows_which_sentence_was_cut() {
+        assert_eq!(split_heard("Oui. Je livre ce soir. Et demain ?", 25), ("Oui. Je livre ce soir.".into(), "Et demain ?".into()));
+        assert_eq!(split_heard("La 3.5 est prête.", 6), (String::new(), "La 3.5 est prête.".into()));
+        let p = Player::default();
+        let id = p.announce("Un deux trois. Quatre cinq six.");
+        p.add(id, &vec![0.5; 48_000]);
+        p.complete(id);
+        p.fill(&mut vec![0.0; 36_000], 1);
+        assert_eq!((p.cut(), p.take_said()), (vec!["Quatre cinq six.".to_string()], vec!["Un deux trois.".to_string()]));
+    }
+
+    #[test]
+    fn long_pauses_are_shortened_and_short_ones_are_not() {
+        let ms = |n: usize| shorter(&vec![0.001; 48 * n]).len() / 48;
+        assert_eq!([50, 100, 300, 700].map(ms), [50, 100, 150, 250]);
+    }
+
+    #[test]
+    fn no_long_blank_between_two_pieces() {
+        let p = Player::default();
+        for _ in 0..2 {
+            let id = p.announce("x");
+            p.add(id, &[vec![0.0; 20_000], vec![0.5; 100], vec![0.0; 5_000], vec![0.5; 100], vec![0.0; 30_000]].concat());
+            p.complete(id);
+        }
+        assert!((p.left().unwrap() * 48_000.0) < 2.0 * (5_700.0 + BREATH as f32), "silences inside are kept, those around are not");
     }
 
     #[test]

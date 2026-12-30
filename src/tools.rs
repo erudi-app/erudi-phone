@@ -7,6 +7,7 @@ use crate::live::Live;
 use crate::recognizer::{Recognizer, wav};
 use crate::speaker::{Voice, mistral_key};
 use anyhow::Result;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::os::unix::fs::PermissionsExt;
@@ -30,6 +31,8 @@ pub struct CallTools {
     whisper: Mutex<Option<Recognizer>>,
     level: Mutex<Level>,
     characters: AtomicUsize,
+    /// Sentences known in advance, already turned into sound.
+    prepared: Mutex<HashMap<String, Vec<f32>>>,
     samples: AtomicUsize,
     /// Where this call is kept, and the number of the turn.
     kept: Option<PathBuf>,
@@ -57,9 +60,24 @@ impl CallTools {
         let whisper = if live.is_none() { Some(Recognizer::start(config)?) } else { None };
         Ok(Self {
             config: config.clone(), voice: Voice::new(config)?, live: Mutex::new(live.map(Arc::new)), next: Arc::default(), connecting: Arc::default(),
-            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), samples: AtomicUsize::new(0),
+            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), prepared: Mutex::default(), samples: AtomicUsize::new(0),
             kept: config.record_calls.then(folder).transpose()?, turn: AtomicUsize::new(0),
         })
+    }
+
+    /// So that it can be said without any delay.
+    pub fn prepare(self: &Arc<Self>, text: &str) {
+        let (this, text) = (self.clone(), text.trim().to_string());
+        if text.is_empty() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut all = Vec::new();
+            let said = this.say(&text, &mut |sound| { all.extend(sound); true });
+            if said.is_ok() {
+                this.prepared.lock().unwrap().insert(text, all);
+            }
+        });
     }
 
     fn reconnect(&self) {
@@ -132,6 +150,10 @@ impl Tools for CallTools {
     }
 
     fn say(&self, text: &str, sound: &mut dyn FnMut(Vec<f32>) -> bool) -> Result<()> {
+        if let Some(ready) = self.prepared.lock().unwrap().remove(text) {
+            sound(ready);
+            return Ok(());
+        }
         self.characters.fetch_add(text.chars().count(), Ordering::Relaxed);
         let mut begun = false;
         let said = self.voice.say(text, |samples| {
@@ -153,6 +175,57 @@ impl Tools for CallTools {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    /// Real service: a whole answer, written at the speed of a model and played as in a call. Prints the blanks one hears.
+    #[test]
+    #[ignore]
+    fn blanks_in_an_answer() {
+        use crate::conversation::{Conversation, FromAgent};
+        use crate::speaker::Player;
+        let answer = "Oui, on peut. Je garde le premier bout très court, pour répondre vite, et je dis la suite en phrases entières. Comme ça, la voix respire normalement. Pendant que tu écoutes le début, j'ai le temps de préparer le reste. Tu veux que je le fasse maintenant ?";
+        let config = crate::config::load().unwrap();
+        for round in 0..3 {
+            let player = Arc::new(Player::default());
+            let (tx, rx) = std::sync::mpsc::channel();
+            let tools = Arc::new(CallTools::new(&config).unwrap());
+            let talk = Conversation::start(player.clone(), tools, String::new(), Box::new(move |w| { let _ = tx.send(w); }));
+            let (line, heard) = std::sync::mpsc::channel::<Vec<f32>>();
+            let t = talk.clone();
+            std::thread::spawn(move || t.listen(&heard, || false));
+            let voice: Vec<f32> = hound::WavReader::open(std::env::var("HEYBOSS_WAVS").unwrap()).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0 * 0.03).collect();
+            for part in voice.chunks(960).map(<[f32]>::to_vec).chain(std::iter::repeat_n(vec![0.0; 960], 120)) {
+                let _ = line.send(part);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let n = rx.recv_timeout(Duration::from_secs(5)).unwrap()["answer"].as_u64().unwrap();
+            let start = Instant::now();
+            let t = talk.clone();
+            std::thread::spawn(move || {
+                for word in answer.split_inclusive(' ') {
+                    t.from_agent(FromAgent::Text { answer: n, text: word.into() });
+                    std::thread::sleep(Duration::from_millis(11));
+                }
+                t.from_agent(FromAgent::Done { answer: n });
+            });
+            let (mut all, mut first) = (Vec::new(), None);
+            while first.is_none() || player.busy() {
+                let mut out = vec![0.0; 960];
+                player.fill(&mut out, 1);
+                if first.is_none() && out.iter().any(|s| s.abs() > 0.01) {
+                    first = Some(start.elapsed());
+                }
+                if first.is_some() {
+                    all.extend(out);
+                }
+                std::thread::sleep((start + Duration::from_millis(20 * (start.elapsed().as_millis() as u64 / 20 + 1))).saturating_duration_since(Instant::now()));
+            }
+            let (mut blanks, mut run) = (Vec::new(), 0);
+            for frame in all.chunks(480) {
+                if frame.iter().all(|s| s.abs() < 0.01) { run += 10 } else { if run >= 120 { blanks.push(run) } run = 0 }
+            }
+            println!("round {round}: first sound {:?} ms, {:.1} s, blanks {blanks:?} = {} ms", first.unwrap().as_millis(), all.len() as f32 / 48_000.0, blanks.iter().sum::<i32>());
+        }
+    }
 
     /// Real service, as faint as a real call: HEYBOSS_WAVS="a.wav:b.wav" (48 kHz mono) cargo test faint_line -- --ignored --nocapture
     #[test]

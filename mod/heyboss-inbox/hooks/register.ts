@@ -33,11 +33,11 @@ const RULES_EVERY = 8
 
 function spoken(words: Words, turn: number, byOwner: boolean): string {
   const notes = []
-  if (turn === 0 && byOwner) notes.push('They are the one calling: greet them in a few words and listen to what they want.')
+  if (turn === 0 && byOwner) notes.push(words.opening_not_said ? 'They are the one calling: greet them in a word and answer.' : 'They are the one calling, and have already been greeted.')
   if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
   if (words.continued) notes.push('You answered before they had finished, and they did not hear you. These are their whole words, put back together: they replace the beginning you already have.')
   if (words.unreadable) notes.push('They spoke, but it could not be transcribed: ask them to say it again.')
-  if (words.opening_not_said) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
+  if (words.opening_not_said && !byOwner) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
   return [
     `Live phone call. The owner says: "${words.said}"`,
     ...notes,

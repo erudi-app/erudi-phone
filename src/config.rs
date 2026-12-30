@@ -14,6 +14,8 @@ pub struct Config {
     pub account: Option<String>,
     /// How FaceTime names the owner when they call: only a call showing exactly this is picked up.
     pub answer_calls_from: Option<String>,
+    /// Said at once when the owner calls and says hello, without waiting for the agent.
+    pub greeting: Option<String>,
     /// First line of a reminder.
     pub reminder: Option<String>,
     /// Command run before anything is sent. Nothing leaves when it fails or prints OFF.

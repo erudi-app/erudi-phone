@@ -76,7 +76,7 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
 fn answer_calls(core: &Arc<Core>) {
     loop {
         let owner = call::wait_for_owner(|| config::load().ok().and_then(|c| c.answer_calls_from));
-        if let Err(e) = config::load().and_then(|config| converse(core, &config, String::new(), "owner", || call::pick_up(&owner))) {
+        if let Err(e) = config::load().and_then(|config| converse(core, &config, config.greeting.clone().unwrap_or_default(), "owner", || call::pick_up(&owner))) {
             eprintln!("answering: {e:#}");
             std::thread::sleep(Duration::from_secs(3));
         }
@@ -117,11 +117,15 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
     } else {
         // They must not wait after "hello": everything is ready before it rings.
         let tools = Arc::new(CallTools::new(config)?);
+        tools.prepare(&opening);
         let line = call::Line::open(player.clone())?;
         connect()?;
         while line.heard.try_recv().is_ok() {} // ringing is not speech
         (tools, line)
     };
+    if by == "owner" {
+        tools.prepare(&opening);
+    }
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
     core.set_call(Some(talk.clone()));
