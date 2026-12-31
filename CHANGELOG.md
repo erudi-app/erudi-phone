@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
+## Unreleased
+
+### Added
+
+- `erudi-phone check` says when voice messages cannot be turned into text, and how to install Whisper. Until now it reported that all was well.
+
 ## 0.6.0 - 2026-12-31
 
 ### Added
