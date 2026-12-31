@@ -45,6 +45,7 @@ erudi-phone hangup
 - If they ask you to wait, however they put it, confirm aloud and end with `[wait]`.
 - Hang up only when they say goodbye or ask for it: say goodbye, then `erudi-phone hangup`. On `still on the line`, listen first.
 - `no answer`: do not insist, send a message.
+- `needs_attention` tells about a problem and its `fix`. Do what you can, and give the user the steps for the rest.
 - `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed.
 
 ## Before anything irreversible
@@ -53,6 +54,6 @@ A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" 
 
 ## Install or repair
 
-Run `erudi-phone status`. Service not running, or `receiving` false: read the end of `~/.local/state/erudi-phone/service.log`. Usually Full Disk Access is missing for `~/.local/opt/erudi-phone/erudi-phone`, or there is no conversation with the owner yet. `listening` false: the connector is not running, or this session does not have the right name. The user runs `erudi-phone connect codex --session <name>` in a terminal.
+Run `erudi-phone check`, and follow its `->` lines. If the service does not run at all: read the end of `~/.local/state/erudi-phone/service.log`. Usually Full Disk Access is missing for `~/.local/opt/erudi-phone/erudi-phone`, or there is no conversation with the owner yet. `listening` false: the connector is not running, or this session does not have the right name. The user runs `erudi-phone connect codex --session <name>` in a terminal.
 
 Not installed: tell the user what it involves (a build from source, a second Apple Account, Full Disk Access) and get their agreement, then follow https://github.com/erudi-app/erudi-phone#install. They grant the permissions and enter any key themselves.

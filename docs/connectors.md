@@ -23,6 +23,8 @@ Run `erudi-phone listen` for as long as the session lives. It prints one JSON ob
 
 Put `prompt` in the session. If a turn is running, add it to that turn. Once it is there, and not before, run `erudi-phone seen 12`. Until then the event comes back at every new connection, so nothing gets lost.
 
+An event can have an `error` of its own, such as a voice message that could not be read: pass it on like any other. Only a line with an `error` and neither `event` nor `call` means that the connection was refused.
+
 **A call**, step by step:
 
 | Line | What to do |

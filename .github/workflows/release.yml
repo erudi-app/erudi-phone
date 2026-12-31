@@ -1,26 +1,24 @@
 # Builds, signs and notarizes the program when a version is tagged, and prepares a draft release.
+# Started by hand, it is a rehearsal: the signed program is kept with the run, and nothing is released.
 name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
+  # No secret here: this job runs the code of every dependency.
   build:
+    if: vars.SIGNING_READY == 'true' # set once the signing secrets are there
     runs-on: macos-15
     timeout-minutes: 45
-    env:
-      CSC_LINK: ${{ secrets.CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - name: The tag and the program have the same version
+        if: github.ref_type == 'tag'
         run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
-      - name: The signing secrets are there
-        run: for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_ID_PASSWORD APPLE_TEAM_ID; do [ -n "${!v}" ] || { echo "::error::secret $v is missing"; exit 1; }; done
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin && rustup default stable
       - run: cargo test --locked
       - run: |
@@ -28,9 +26,32 @@ jobs:
           cargo build --release --locked --target x86_64-apple-darwin
           mkdir -p dist
           lipo -create -output dist/erudi-phone target/aarch64-apple-darwin/release/erudi-phone target/x86_64-apple-darwin/release/erudi-phone
-      - name: Sign
+      - name: The licences of what is inside
         run: |
+          cargo install --locked cargo-about
+          cargo about generate scripts/licences.hbs > dist/THIRD-PARTY-LICENCES.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: unsigned, path: dist }
+  # Only Apple's tools run here.
+  sign:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: unsigned, path: dist }
+      - name: Sign
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          [ -n "$CSC_LINK" ] && [ -n "$CSC_KEY_PASSWORD" ] || { echo "::error::the signing secrets are missing"; exit 1; }
           keychain="$RUNNER_TEMP/signing.keychain-db"; password="$(openssl rand -hex 16)"
+          trap 'rm -f "$RUNNER_TEMP/c.p12"' EXIT
           case "$CSC_LINK" in https://*) curl -fsSL "$CSC_LINK" -o "$RUNNER_TEMP/c.p12";; *) printf '%s' "${CSC_LINK#data:*base64,}" | base64 --decode > "$RUNNER_TEMP/c.p12";; esac
           security create-keychain -p "$password" "$keychain"
           security unlock-keychain -p "$password" "$keychain"
@@ -38,15 +59,29 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
           identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')
+          chmod +x dist/erudi-phone
           codesign --force --options runtime --timestamp --entitlements scripts/entitlements.plist -s "$identity" -i app.erudi.phone dist/erudi-phone
           codesign --verify --strict --verbose=2 dist/erudi-phone
-          rm -f "$RUNNER_TEMP/c.p12"
+          security delete-keychain "$keychain"
       - name: Notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          cd dist && zip -q "erudi-phone-macos.zip" erudi-phone
+          cp LICENSE dist/ && cd dist && zip -q erudi-phone-macos.zip erudi-phone LICENSE THIRD-PARTY-LICENCES.txt
           xcrun notarytool submit erudi-phone-macos.zip --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee result.txt
           grep -q "status: Accepted" result.txt
           shasum -a 256 erudi-phone-macos.zip > erudi-phone-macos.zip.sha256
-      - run: gh release create "$GITHUB_REF_NAME" --draft --generate-notes dist/erudi-phone-macos.zip dist/erudi-phone-macos.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed
+          path: |
+            dist/erudi-phone-macos.zip
+            dist/erudi-phone-macos.zip.sha256
+      - if: github.ref_type == 'tag'
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --generate-notes --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/erudi-phone-macos.zip dist/erudi-phone-macos.zip.sha256
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,5 +1,9 @@
 <h1 align="center">Erudi Phone</h1>
-<p align="center"><b>Your coding agent texts and calls your iPhone when it needs you.</b></p>
+<p align="center"><b>Your coding agent can work for hours. Until it has a question, and you are not there.</b><br>
+Erudi Phone lets it text you, call you, and get back to work.</p>
+
+<p align="center"><img src="docs/assets/hero.svg" alt="A terminal where an agent has been waiting for an answer since 14:02, and the iPhone of its owner, ringing: the agent is calling." width="900"></p>
+
 <p align="center">
   <a href="https://github.com/erudi-app/erudi-phone/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/erudi-app/erudi-phone?label=release"></a>
   <a href="https://github.com/erudi-app/erudi-phone/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/erudi-app/erudi-phone/actions/workflows/ci.yml/badge.svg"></a>
@@ -14,9 +18,21 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-You leave a long task running and walk away. Ten minutes later the agent has a question, and it sits there until you come back.
+## The three hours you lose
 
-With Erudi Phone, it sends you an iMessage. If it is urgent, your phone rings, and you talk it through:
+You give your agent a long task, and you leave. Twenty minutes later it needs one word from you: *roll back, or wait?* Nobody answers. You come back at the end of the afternoon to a cursor, blinking under a question.
+
+The agent was not slow. **You were the bottleneck, and nobody told you.** A notification does not fix that: it is one more among fifty, and you still have to walk back to the keyboard to answer it.
+
+With Erudi Phone, the question comes to you, and you settle it from where you are:
+
+| | Before | With Erudi Phone |
+|---|---|---|
+| **At lunch** | The question waits for you | An iMessage. You reply "ship it", and it ships |
+| **Hands full** | You find out tonight | You answer with a voice message |
+| **It is urgent** | You find out tomorrow | Your phone rings, and you talk it through |
+
+## You talk to the agent that did the work
 
 > **Agent:** The staging migration failed. Shall I roll back?<br>
 > **You:** Wait, which table?<br>
@@ -25,14 +41,14 @@ With Erudi Phone, it sends you an iMessage. If it is urgent, your phone rings, a
 
 *(An example of what a call sounds like.)*
 
-The voice on the phone is **the very session that is doing the work**, with everything it already knows. It is not a second assistant that has to be briefed.
+It can answer "which table?" because it is **the very session that is doing the work**, not a second assistant reading you a summary. You hang up, and it carries on with what you said.
 
-- **Real phone calls.** FaceTime Audio, both ways: it calls you, or you call it. Cut it off, hesitate, ask it to hold on.
-- **iMessage that doesn't get lost.** A question stays open, with a reminder about every hour, until you answer by text, voice message or 👍.
-- **Your answer wakes the agent up.** Nothing polls it, so waiting costs no tokens.
+- **Calls that feel like calls.** Cut it off, hesitate, ask it to hold on. You can also call it, from anywhere.
+- **Questions that do not get lost.** Each one stays open, with a reminder about every hour, until you answer by text, voice message or 👍.
+- **Nothing to pay while it waits.** Your answer wakes the agent up, so waiting costs no tokens.
 - **No phone number to rent, no server, no app to install.** Your Mac, your iPhone and a second Apple Account.
 
-Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex). The program itself knows nothing about any agent: each one gets a small connector, and [a short guide](docs/connectors.md) explains how to write another. Sending messages works from anything that can run a command.
+Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex), and [a short guide](docs/connectors.md) explains how to connect another agent. Sending messages works from anything that can run a command.
 
 ## Install
 
@@ -50,7 +66,13 @@ git clone https://github.com/erudi-app/erudi-phone && cd erudi-phone
 scripts/install.sh "+15551234567"     # your own number, with its country code
 ```
 
-It is built on your Mac. Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, and paste `~/.local/opt/erudi-phone/erudi-phone`. Within ten seconds, `erudi-phone status` should say `"receiving":true`.
+It is built on your Mac. Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, and paste `~/.local/opt/erudi-phone/erudi-phone`. Then see whether anything is missing:
+
+```bash
+erudi-phone check
+```
+
+It goes through everything messages and calls need, repairs what it can, and says what to do about the rest.
 
 Send a first message while you are at the Mac, because macOS asks once whether Erudi Phone may control Messages:
 
@@ -79,7 +101,8 @@ erudi-phone send "SHOP: tests pass. Ship now or wait for your review?"   # opens
 erudi-phone send --topic 3 "Monday's version."                           # follow-up
 erudi-phone send --no-reply "It is live."                                # plain information
 erudi-phone call "The migration failed. Shall I roll back?"              # rings, and says it once you have picked up and spoken
-erudi-phone status                                                       # open topics, health
+erudi-phone check                                                        # is everything there? repairs what it can
+erudi-phone status                                                       # open topics
 erudi-phone close 3                                                      # settled, no more reminders
 ```
 
@@ -114,7 +137,7 @@ Erudi Phone can read your Messages database, which is a lot to ask. It reads one
 
 ## Part of Erudi
 
-Erudi Phone is made by [Erudi](https://www.erudi.app), the sovereign, open source AI workspace. **[Erudi Desktop](https://github.com/erudi-app/erudi)** is its app for macOS, Windows and Linux: it runs open models on your own computer and lets you chat with them and with your documents. A connector between the two is on the [roadmap](ROADMAP.md).
+Erudi Phone is made by [Erudi](https://www.erudi.app), the ultimate open source AI workspace. **[Erudi Desktop](https://github.com/erudi-app/erudi)** is its app for macOS, Windows and Linux: it runs open models on your own computer and lets you chat with them and with your documents. A connector between the two is on the [roadmap](ROADMAP.md).
 
 ## Contribute
 

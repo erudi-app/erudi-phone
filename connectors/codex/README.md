@@ -12,7 +12,7 @@ You need Codex 0.173 or newer, and [the program](../../README.md#install).
 erudi-phone connect codex --session main
 ```
 
-It says so once it is connected. If you close Codex, it waits for a session with that name to come back.
+It says so once it is connected. Codex sessions live in a shared local server: after you close the window, the session may go on there, and keep receiving messages. Stop the connector when you are done.
 
 **3. Teach Codex when to use it.** From your copy of this repository:
 
@@ -26,8 +26,8 @@ Then ask: *"Message me if you need a decision."*
 
 - Codex runs commands in a sandbox. Depending on your settings, it may ask you to allow `erudi-phone`, which talks to a local socket.
 - The connector never answers a permission request for you: it stays on the screen of Codex.
-- During a call, answers use the `low` effort, so that you do not wait. Your own effort comes back with the first message after the call.
+- During a call, answers use the `low` effort, so that you do not wait. Your own effort comes back when the call ends.
 - `call_model` is for Claude Code: here, your session keeps its model.
 - It relies on the local server that Codex sessions share, which OpenAI still marks as experimental. An update of Codex may break it: please [tell us](https://github.com/erudi-app/erudi-phone/issues).
 
-With a short conversation, first words took 1.2 to 1.6 s in our test, with a simulated call. We have not made a real call with Codex yet.
+With a short conversation, first words took about 1.5 s on our first real call.

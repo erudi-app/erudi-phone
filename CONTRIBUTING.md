@@ -28,8 +28,17 @@ A variant of `Voice` in `src/speaker.rs` that calls `sound` with 48 kHz samples 
 
 [Connectors](docs/connectors.md) explains the few lines of JSON to exchange. The Claude Code one is about 200 lines of TypeScript, the Codex one about 350 lines of Rust, tests aside.
 
+### Add a check
+
+Something was missing on your Mac, and it took you a while to find out? Add it to `src/check.rs`, with the exact steps to repair it.
+
+### Make the wait sound better
+
+Between your last word and the first one of the agent, a breath and a small sound fill the silence. They could be much better: see the [issues for a first contribution](https://github.com/erudi-app/erudi-phone/labels/good%20first%20issue).
+
 ## Pull requests
 
+- `main` only changes through pull requests, and the tests must pass. Yours will be merged as one commit.
 - One subject per pull request, with a test when behaviour changes.
 - Commit messages like `fix(call): what changed`.
 - For calls, say what you tried on a real phone, and on which macOS version.
