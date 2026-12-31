@@ -7,7 +7,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 ### Added
 
 - **Nothing to build any more**: the program is signed, checked by Apple, and downloaded by `scripts/install.sh`. It runs on Apple silicon and Intel. If you built it before, macOS asks for its permissions once more. `--build` still builds it.
-- **It updates itself** once a day, and the agent then updates its plugin: only a program signed by Erudi, never during a call, and the version before comes back if the new one does not stay up. `erudi-phone update` does it now, `automatic_updates` turns it off.
+- **It updates itself** once a day: only a program signed by Erudi, never during a call, and the version before comes back if the new one does not stay up. `erudi-phone update` does it now, `automatic_updates` turns it off.
 - `erudi-phone check` goes through everything messages and calls need, repairs what it can, and says what to do about the rest. The service also checks by itself, and tells the agent (`needs_attention`).
 - `erudi-phone check` says when voice messages cannot be turned into text, and how to install Whisper.
 - A connector for Codex: `erudi-phone connect codex`.

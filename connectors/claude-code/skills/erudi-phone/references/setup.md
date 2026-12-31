@@ -102,7 +102,7 @@ It must arrive on the iPhone. Exit code 4 means unknown: look at the iPhone befo
 
 Messages and calls come to the session named `main`. This one has that name if it was started with `claude --name main`. If not, they type `/rename main`. If they would rather keep this session for something else, they open another terminal and run `mkdir -p ~/assistant && cd ~/assistant && claude --name main` there.
 
-- **Claude Code**: the plugin connects this session by itself. If this skill did not come with it: `claude plugin marketplace add erudi-app/erudi-phone && claude plugin install erudi-phone@erudi`, then they type `/reload-plugins`.
+- **Claude Code**: the plugin connects this session by itself. If this skill did not come with it: `claude plugin marketplace add erudi-app/erudi-phone && claude plugin install erudi-phone@erudi`, then they type `/reload-plugins`. So that it stays up to date like the program, have them type `/plugin`, open **Marketplaces**, choose `erudi`, and enable auto-update: Claude Code leaves it off for most marketplaces.
 - **Codex** (0.173 or newer): they keep this open in another terminal: `erudi-phone connect codex --session main`.
 
 **Prove it.** Run `erudi-phone check`. If it says that no agent is connected, end your turn once: the plugin connects when a turn ends. Then ask something, and end your turn:

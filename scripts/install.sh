@@ -27,7 +27,7 @@ main() {
   else
     folder=$(mktemp -d); trap 'rm -rf "$folder"' EXIT
     echo "Downloading Erudi Phone..."
-    curl -fsSL "$from/erudi-phone-macos.zip" -o "$folder/erudi-phone-macos.zip" || stop "The download failed. Nothing was changed."
+    curl -fsSL "$from/erudi-phone-macos.zip" -o "$folder/erudi-phone-macos.zip" || stop "The download failed. Nothing was changed. Try again later, or build it: git clone https://github.com/erudi-app/erudi-phone && cd erudi-phone && scripts/install.sh --build"
     curl -fsSL "$from/erudi-phone-macos.zip.sha256" -o "$folder/sum" || stop "The download failed. Nothing was changed."
     (cd "$folder" && shasum -a 256 -c sum >/dev/null 2>&1) || stop "The download is damaged. Nothing was changed."
     unzip -qo "$folder/erudi-phone-macos.zip" -d "$folder"

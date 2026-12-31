@@ -50,9 +50,9 @@ erudi-phone hangup
 
 ## Updates
 
-Erudi Phone updates itself. None of these is worth a message or a call: act, and mention it when the user is at their computer.
+Erudi Phone updates itself. None of these is worth a message or a call, and **run nothing when they arrive**: a permission prompt would block this session, and their messages with it, while the user is away. Wait until they are at their computer.
 
-- `updated`: in Claude Code, run `claude plugin marketplace update erudi && claude plugin update erudi-phone@erudi`, and suggest `/reload-plugins`. In Codex, the skill is already new.
+- `updated`: in Claude Code, offer to run `claude plugin marketplace update erudi && claude plugin update erudi-phone@erudi`, then they type `/reload-plugins`. If auto-update is on for this marketplace, only the second part is needed. In Codex, there is nothing to do.
 - `update_undone`: the new version did not stay up, and the one before is back. Nothing to repair: offer to report it, with the end of the log and no personal data.
 - `update_available`: it could not be installed by itself. `why_not_done` says what to do.
 

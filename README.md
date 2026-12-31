@@ -90,7 +90,7 @@ Your agent can only reach you while its Mac is awake. Plugged in, lid open, no a
 
 ### Updates
 
-Nothing to do. Once a day, Erudi Phone looks for a new version, checks that Erudi signed it, and installs it, never during a call. If the new one does not stay up, the one before comes back. Your agent then updates its own plugin. To do it now: `erudi-phone update`. To decide yourself: [`automatic_updates`](docs/configuration.md#updates).
+Nothing to do. Once a day, Erudi Phone looks for a new version, checks that Erudi signed it, and installs it, never during a call. If the new one does not stay up, the one before comes back. Claude Code does the same for the plugin once you allow it: `/plugin`, **Marketplaces**, `erudi`, enable auto-update. To update the program now: `erudi-phone update`. To decide yourself: [`automatic_updates`](docs/configuration.md#updates).
 
 ## Use it
 

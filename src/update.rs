@@ -76,7 +76,7 @@ fn place() -> PathBuf {
 
 /// Why this program cannot be replaced. Built on this Mac, ours would lose its permissions, and perhaps somebody's changes.
 fn obstacle() -> Option<&'static str> {
-    let program = std::env::current_exe().and_then(|p| p.canonicalize()).ok()?;
+    let Ok(program) = std::env::current_exe().and_then(|p| p.canonicalize()) else { return Some("this program is not found on the disk") };
     if place().canonicalize().ok().as_ref() != Some(&program) {
         return Some("this program does not run from ~/.local/opt/erudi-phone: install it with scripts/install.sh");
     }
@@ -89,15 +89,20 @@ fn version_of(program: &Path) -> Option<String> {
     said.out.trim().strip_prefix("erudi-phone ").map(String::from)
 }
 
+/// Whether another version has taken the place of this one since it started.
+pub fn replaced() -> bool {
+    std::env::current_exe().ok().and_then(|p| version_of(&p)).is_some_and(|v| v != CURRENT)
+}
+
 /// Replaces the program, and leaves a trial behind for the next start.
-fn replace(dir: &Path, version: &str) -> Result<()> {
+fn replace(dir: &Path, program: &Path, script: &str, version: &str) -> Result<()> {
     std::fs::write(trial(dir), serde_json::to_vec(&Trial { from: CURRENT.into(), to: version.into(), starts: 0, first_start: 0.0 })?)?;
-    let mut script = Command::new("/bin/bash");
-    script.args(["-c", SCRIPT, "install.sh", "--files-only"]).env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("HOME", config::home())
+    let mut command = Command::new("/bin/bash");
+    command.args(["-c", script, "install.sh", "--files-only"]).env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").env("HOME", config::home())
         .env("ERUDI_PHONE_RELEASE", format!("{RELEASES}/download/v{version}")).env("ERUDI_PHONE_VERSION", version);
-    let done = process::run(&mut script, Duration::from_secs(900));
+    let done = process::run(&mut command, Duration::from_secs(900));
     // What counts is what is on the disk, whatever the script said.
-    if version_of(&place()).as_deref() == Some(version) {
+    if version_of(program).as_deref() == Some(version) {
         return Ok(());
     }
     let _ = std::fs::remove_file(trial(dir));
@@ -136,13 +141,16 @@ fn begin_in(dir: &Path, program: &Path, current: &str, now: f64) -> Result<()> {
     bail!("version {current} does not stay up: back to {}", update.from)
 }
 
-/// Codex has a copy of the skill. Only where there is one already.
+/// Codex has a copy of the skill. Only where there is one already, and never through a link: that is somebody's own copy.
 fn refresh_skill(folder: &Path) {
-    if !folder.join("SKILL.md").is_file() {
+    if folder.is_symlink() || !folder.join("SKILL.md").is_file() {
         return;
     }
     for (name, text) in SKILL {
         let path = folder.join(name);
+        if path.is_symlink() || path.parent().is_some_and(Path::is_symlink) || std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
+            continue;
+        }
         if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, text)) {
             eprintln!("update: the skill of Codex: {e}");
         }
@@ -158,10 +166,10 @@ pub fn watch(core: &Core) {
             eprintln!("update: {e:#}");
         }
     };
+    refresh_skill(&config::home().join(".codex/skills/erudi-phone"));
     if let Some(done) = read(&dir) {
         let _ = std::fs::remove_file(trial(&dir));
         let _ = std::fs::remove_file(refused(&dir));
-        refresh_skill(&config::home().join(".codex/skills/erudi-phone"));
         tell(&format!("updated:{}", done.to), json!({"type": "updated", "from": done.from, "to": done.to, "changes": format!("{RELEASES}/tag/v{}", done.to)}));
     }
     if let Ok(bad) = std::fs::read_to_string(refused(&dir)) {
@@ -210,7 +218,7 @@ fn once(core: &Core, dir: &Path) -> Result<()> {
             None => std::thread::sleep(Duration::from_secs(60)),
         }
     };
-    replace(dir, &found)?;
+    replace(dir, &place(), SCRIPT, &found)?;
     eprintln!("updated to {found}, starting again");
     let _no_message = core.sending(); // one that is leaving goes first
     std::process::exit(0); // launchd starts the new one
@@ -227,11 +235,11 @@ pub fn now() -> Result<Value> {
     }
     let busy = || if service::in_call() { bail!("a call is in progress: try again afterwards") } else { Ok(()) };
     busy()?;
-    replace(&config::state_dir(), &found)?;
-    busy().context("the new version is in place, and starts with the service")?;
+    replace(&config::state_dir(), &place(), SCRIPT, &found)?;
+    busy().with_context(|| format!("version {found} is in place, but not started yet: run erudi-phone install after the call"))?;
     let started = service::install(None, None)?;
     Ok(json!({"updated": started["running"], "from": CURRENT, "to": found, "why": started["why"], "changes": format!("{RELEASES}/tag/v{found}"),
-        "next": "in Claude Code: claude plugin update erudi-phone@erudi, then /reload-plugins"}))
+        "next": "in Claude Code: claude plugin marketplace update erudi && claude plugin update erudi-phone@erudi, then /reload-plugins"}))
 }
 
 #[cfg(test)]
@@ -323,6 +331,30 @@ mod tests {
         std::fs::write(dir.path().join("SKILL.md"), "old").unwrap();
         refresh_skill(dir.path());
         assert_eq!(std::fs::read_to_string(dir.path().join("references/setup.md")).unwrap(), SKILL[1].1);
+        let (own, links) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(own.path().join("SKILL.md"), "being edited").unwrap();
+        std::os::unix::fs::symlink(own.path(), links.path().join("skill")).unwrap();
+        refresh_skill(&links.path().join("skill"));
+        assert_eq!(std::fs::read_to_string(own.path().join("SKILL.md")).unwrap(), "being edited");
+    }
+
+    #[test]
+    fn the_disk_says_whether_it_was_replaced_not_the_script() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("erudi-phone");
+        let put = |version: &str| format!("printf '#!/bin/sh\\necho erudi-phone {version}\\n' > '{0}'; chmod +x '{0}'", program.display());
+        // Done, then something went wrong: the trial stays, or nothing could undo it.
+        replace(dir.path(), &program, &format!("{}; exit 1", put("0.8.0")), "0.8.0").unwrap();
+        assert_eq!(read(dir.path()).unwrap().to, "0.8.0");
+        // Not done, whatever the script claims: there is nothing to undo.
+        let error = replace(dir.path(), &program, "echo no network >&2; exit 0", "0.9.0").unwrap_err();
+        assert!(format!("{error:#}").contains("no network"));
+        assert_eq!(read(dir.path()), None);
+        // What the script gets: where to look, and nothing of our own environment.
+        let seen = dir.path().join("seen");
+        let _ = replace(dir.path(), &program, &format!("env > '{}'", seen.display()), "0.9.0");
+        let seen = std::fs::read_to_string(seen).unwrap();
+        assert!(seen.contains("releases/download/v0.9.0\n") && seen.contains("ERUDI_PHONE_VERSION=0.9.0") && !seen.contains("CARGO"), "{seen}");
     }
 
     #[test]

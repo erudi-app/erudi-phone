@@ -16,7 +16,7 @@ Settings live in `~/.config/erudi-phone/config.json`. Run `erudi-phone install` 
 
 | Key | Meaning |
 |---|---|
-| `automatic_updates` | `true` by default: once a day, the program installs the latest version signed by Erudi, and the Codex skill that comes inside it. In Claude Code, the agent is told, and updates its plugin with `claude plugin update erudi-phone@erudi`: open sessions take it with `/reload-plugins`, or at their next start. With `false`, run `erudi-phone update` when you want |
+| `automatic_updates` | `true` by default: once a day, the program installs the latest version signed by Erudi, and the Codex skill that comes inside it. Claude Code updates the plugin itself once auto-update is on for `erudi` (`/plugin`, **Marketplaces**): open sessions take it with `/reload-plugins`, or at their next start. With `false`, run `erudi-phone update` when you want |
 
 A program that you built yourself is never replaced: your agent is told that a version is out.
 

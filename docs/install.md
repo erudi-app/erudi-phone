@@ -42,7 +42,7 @@ claude plugin marketplace add erudi-app/erudi-phone
 claude plugin install erudi-phone@erudi
 ```
 
-In the session that should receive your answers, type `/reload-plugins`, then `/rename main`, and send it any message. That session now receives your answers. You can choose another name in the plugin's options.
+In the session that should receive your answers, type `/reload-plugins`, then `/rename main`, and send it any message. That session now receives your answers. You can choose another name in the plugin's options. So that the plugin stays up to date like the program, type `/plugin`, open **Marketplaces**, choose `erudi`, and enable auto-update.
 
 **Codex** (0.173 or newer). Name the session with `/rename main`, then, from a copy of this repository:
 
