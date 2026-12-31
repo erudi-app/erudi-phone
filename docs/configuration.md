@@ -12,6 +12,14 @@ Settings live in `~/.config/erudi-phone/config.json`. Run `erudi-phone install` 
 | `reminder` | First line of a reminder |
 | `gate` | A command run before anything is sent, such as `["my-status"]`. Nothing leaves when it fails, prints nothing or prints `OFF`. Use it as a do-not-disturb switch. When you call the agent yourself, it still picks up |
 
+## Updates
+
+| Key | Meaning |
+|---|---|
+| `automatic_updates` | `true` by default: once a day, the program installs the latest version signed by Erudi, then updates the Claude Code plugin and the Codex skill if you have them. Open Claude Code sessions take the new plugin with `/reload-plugins`, or at their next start. With `false`, run `erudi-phone update` when you want |
+
+A program that you built yourself is never replaced: your agent is told that a version is out.
+
 ## Listening
 
 | Key | Meaning |

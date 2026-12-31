@@ -88,13 +88,9 @@ It does most of the work, and tells you exactly what to click for the rest: pass
 
 Your agent can only reach you while its Mac is awake. Plugged in, lid open, no automatic lock is ideal. Would you rather close your MacBook? [awake](https://github.com/rayanhanader/awake) keeps it working: `awake on` when you leave, `awake off` when you are back.
 
-### Update
+### Updates
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/erudi-app/erudi-phone/main/scripts/install.sh | bash
-```
-
-Then `claude plugin update erudi-phone@erudi`, and restart Claude Code.
+Nothing to do. Once a day, Erudi Phone looks for a new version, checks that Erudi signed it, and installs it with its plugin, never during a call. If the new one does not stay up, the one before comes back. To do it now: `erudi-phone update`. To decide yourself: [`automatic_updates`](docs/configuration.md#updates).
 
 ## Use it
 

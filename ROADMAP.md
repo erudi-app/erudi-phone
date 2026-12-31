@@ -2,9 +2,10 @@
 
 What we plan, in order. Dates are not promised. Ideas and objections are welcome in the [issues](https://github.com/erudi-app/erudi-phone/issues).
 
-## 0.7: more languages
+## 0.8: more languages, and a session that stays open
 
 - FaceTime in English, tried on real calls. Then other languages, with your help.
+- The session that receives your messages opens again by itself when it was closed.
 
 ## Later
 

@@ -48,6 +48,10 @@ erudi-phone hangup
 - `needs_attention` tells about a problem and its `fix`. Do what you can, and give the user the steps for the rest.
 - `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed. If `voicemail` is true, a machine picked up: your message was not delivered. If it is urgent, you may call back once, right away: Do Not Disturb can let a second call within three minutes through. Otherwise, or if that fails, send a message. `still_connected` means that the call could not be hung up: ask the user to look at the Mac.
 
+## Updates
+
+Erudi Phone updates itself. `updated` is for you: do not write or call about it. In Claude Code, its new plugin loads with `/reload-plugins`: suggest it when the user is at their computer. `update_available` comes when the program was built on this Mac: tell them how when they are there.
+
 ## Before anything irreversible
 
 A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" is not enough, and transcripts can be wrong. Have them name the action in full words. An answer by phone does not replace a permission prompt.

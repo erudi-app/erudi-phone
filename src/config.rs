@@ -59,6 +59,8 @@ pub struct Config {
     pub mac_voice: Option<String>,
     /// Command shared by programs that load a local model: `<command> acquire|release erudi-phone`.
     pub model_lock: Option<Vec<String>>,
+    /// Once a day, and only a program signed by Erudi. `false` to do it by hand.
+    pub automatic_updates: Option<bool>,
 }
 
 pub fn home() -> PathBuf {
