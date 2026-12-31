@@ -1,8 +1,10 @@
 # Builds, signs and notarizes the program when a version is tagged, and prepares a draft release.
+# Started by hand, it is a rehearsal: the signed program is kept with the run, and nothing is released.
 name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -15,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
       - name: The tag and the program have the same version
+        if: github.ref_type == 'tag'
         run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin && rustup default stable
       - run: cargo test --locked
@@ -70,7 +73,14 @@ jobs:
           xcrun notarytool submit erudi-phone-macos.zip --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee result.txt
           grep -q "status: Accepted" result.txt
           shasum -a 256 erudi-phone-macos.zip > erudi-phone-macos.zip.sha256
-      - run: |
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed
+          path: |
+            dist/erudi-phone-macos.zip
+            dist/erudi-phone-macos.zip.sha256
+      - if: github.ref_type == 'tag'
+        run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --generate-notes --repo "$GITHUB_REPOSITORY"
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/erudi-phone-macos.zip dist/erudi-phone-macos.zip.sha256
         env:
