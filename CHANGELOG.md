@@ -2,6 +2,16 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
+## Unreleased
+
+### Changed
+
+- Three lines to paste in Terminal start the installation, in a session that already has the right name and a folder of its own. The guides now cover what stopped us on a new Mac: which address your iPhone really writes from, Messages in iCloud, the password window of Full Disk Access, and alerts for your own messages.
+
+### Fixed
+
+- Your notes to yourself, from before the agent had its own account, could be taken for the conversation with the agent. Its answers then went nowhere. They are now ignored.
+
 ## 0.6.0 - 2026-12-31
 
 ### Added

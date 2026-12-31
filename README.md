@@ -52,13 +52,15 @@ Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex),
 
 ## Install
 
-Install the plugin, and let your agent do the rest with you. In Claude Code, on the Mac:
+Paste this in Terminal, on the Mac. Claude Code opens, and does the rest with you:
 
+```bash
+claude plugin marketplace add erudi-app/erudi-phone
+claude plugin install erudi-phone@erudi
+mkdir -p ~/assistant && cd ~/assistant && claude --name main "Set up Erudi Phone with me"
 ```
-/plugin install erudi-phone --marketplace erudi-app/erudi-phone
-/reload-plugins
-Set up Erudi Phone with me
-```
+
+That session is the one your iPhone talks to. It has a folder of its own because Claude Code asks for your trust each time it starts in your home folder.
 
 <details><summary>In Codex</summary>
 
