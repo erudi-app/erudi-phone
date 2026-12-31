@@ -101,6 +101,18 @@ impl Voice {
         Voice::Mac { name: config.mac_voice.clone().unwrap_or_default() }
     }
 
+    /// The voice of a call. A missing key must not cost the call: the macOS voice speaks, and we say why.
+    pub fn for_call(config: &Config) -> (Self, Option<String>) {
+        Self::or_mac(Self::new(config), config)
+    }
+
+    fn or_mac(chosen: Result<Self>, config: &Config) -> (Self, Option<String>) {
+        match chosen {
+            Ok(voice) => (voice, None),
+            Err(e) => (Self::mac(config), Some(format!("{e:#}"))),
+        }
+    }
+
     pub fn new(config: &Config) -> Result<Self> {
         let (pitch, speed) = (config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.5), config.voice_speed.unwrap_or(1.0).clamp(0.5, 2.0));
         if let Some(voice) = &config.eleven_voice {
@@ -430,6 +442,15 @@ mod tests {
     use super::*;
 
     /// Real service: cargo test real_voice -- --ignored --nocapture. Writes /tmp/erudi-phone-voice.wav.
+    #[test]
+    fn a_missing_key_does_not_cost_the_call() {
+        let config = Config { mac_voice: Some("Daniel".into()), ..Config::default() };
+        let (voice, trouble) = Voice::or_mac(Err(anyhow::anyhow!("the key is not in the keychain")), &config);
+        assert!(matches!(voice, Voice::Mac { name } if name == "Daniel"));
+        assert_eq!(trouble.as_deref(), Some("the key is not in the keychain"));
+        assert!(Voice::or_mac(Ok(Voice::mac(&config)), &config).1.is_none());
+    }
+
     #[test]
     #[ignore]
     fn real_voice() {

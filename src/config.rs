@@ -83,9 +83,32 @@ pub fn load() -> Result<Config> {
     serde_json::from_str(&text).with_context(|| format!("invalid {}", path.display()))
 }
 
+/// Only what differs from the defaults: people add their own lines to this file, and a key written twice is refused.
+fn written(config: &Config) -> Result<String> {
+    let (mut all, defaults) = (serde_json::to_value(config)?, serde_json::to_value(Config::default())?);
+    all.as_object_mut().context("not an object")?.retain(|key, value| defaults[key] != *value);
+    Ok(serde_json::to_string_pretty(&all)?)
+}
+
 pub fn save(config: &Config) -> Result<()> {
     let path = config_path();
     std::fs::create_dir_all(path.parent().context("no parent directory")?)?;
-    std::fs::write(&path, serde_json::to_string_pretty(config)?)?;
+    std::fs::write(&path, written(config)?)?;
     Ok(std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?) // it holds a phone number
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_was_set_is_written() {
+        // The documentation asks people to add lines: a key already there would be refused as a duplicate.
+        assert_eq!(written(&Config::default()).unwrap(), "{}");
+        let config = Config { owner: Some("+15551234567".into()), voice_speed: Some(1.2), ..Config::default() };
+        let text = written(&config).unwrap();
+        assert!(!text.contains("null") && !text.contains("whisper_model") && !text.contains("vocabulary"), "{text}");
+        let back: Config = serde_json::from_str(&text).unwrap();
+        assert_eq!((back.owner, back.voice_speed), (config.owner, config.voice_speed));
+    }
 }

@@ -65,9 +65,10 @@ impl CallTools {
     pub fn new(config: &Config) -> Result<Self> {
         let live = connect(config);
         let whisper = if live.is_none() { Some(Recognizer::start(config)?) } else { None };
+        let (voice, trouble) = Voice::for_call(config);
         Ok(Self {
-            config: config.clone(), voice: Voice::new(config)?, live: Mutex::new(live.map(Arc::new)), next: Arc::default(), connecting: Arc::default(),
-            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), trouble: Mutex::default(), prepared: Mutex::default(), asides: AtomicUsize::new(0), samples: AtomicUsize::new(0),
+            config: config.clone(), voice, live: Mutex::new(live.map(Arc::new)), next: Arc::default(), connecting: Arc::default(),
+            whisper: Mutex::new(whisper), level: Mutex::default(), characters: AtomicUsize::new(0), trouble: Mutex::new(trouble), prepared: Mutex::default(), asides: AtomicUsize::new(0), samples: AtomicUsize::new(0),
             kept: config.record_calls.then(folder).transpose()?, turn: AtomicUsize::new(0),
         })
     }
