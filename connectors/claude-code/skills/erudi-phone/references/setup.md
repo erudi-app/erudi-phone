@@ -29,7 +29,7 @@ Then ask, in one message:
 
 1. **Is it fine** that Messages and FaceTime on this Mac belong to the agent?
 2. **An email address for the agent's account.** It must not have an Apple Account yet, so not the one they use with Apple. If they have none, they create a free mailbox first.
-3. **Where their iPhone sends iMessages from.** This is *their* number or address, not the agent's: it is how the program recognises them. On the iPhone: Settings > Apps > Messages > Send & Receive, under "Start new conversations from". Usually their phone number, with its country code; sometimes an email address.
+3. **Where their iPhone sends iMessages from.** This is *their* number or address, not the agent's: it is how the program recognises them. On the iPhone: Settings > Apps > Messages > Send & Receive, under "Start new conversations from". Usually their phone number, with its country code; sometimes an email address, even when they are sure it is the number. Step 3 shows which one is right.
 4. **Messages only, or phone calls too?** Calls take about ten more minutes, and a restart of the Mac.
 
 ## 1. Look at the Mac
@@ -53,7 +53,7 @@ erudi-phone check                            # already installed?
 
 Skip this if it exists.
 
-1. `open https://account.apple.com`, then **Create Your Apple Account**. If the page shows *their* account, change nothing there and use a private window.
+1. `open https://account.apple.com`, then **Create Your Apple Account**. If the page shows *their* account, change nothing there and use a private window. If your browser tools cannot open one, ask before signing them out: it only concerns that website, and they can sign in again afterwards.
 2. With browser tools, fill in the name, the country and the email address. They give you the date of birth and a phone number, or type them. The phone number is only there so that Apple can verify who they are: their own is fine, and it does not become the agent's number.
 3. They choose a password and save it in their password manager, pass the test, accept the terms, and type two codes: one from the email, one from the phone.
 
@@ -65,10 +65,11 @@ If Apple says that the account cannot be created at this time, stop: trying agai
 
 Before they sign out, have them check on the iPhone that the conversations they care about are there. Apple does not say what happens to the history shown on the Mac, so do not promise anything. Delete nothing.
 
-1. **Messages**: `open -a Messages`. If their account is there: Messages > Settings > iMessage > **Sign Out**. Sign in with the agent's address: you may type it, they type the password and the code. Leave "Enable Messages in iCloud" off.
+1. **Messages**: `open -a Messages`. If their account is there: Messages > Settings > iMessage > **Sign Out**. They sign in with the agent's address, its password and the code. macOS can refuse what you type in that window: do not insist. Then look at "Enable Messages in iCloud" in the same settings: signing in can switch it on, and their old conversations could be copied to the agent's account. Switch it off, for this Mac only.
 2. **FaceTime**, for calls: `open -a FaceTime`. The same: FaceTime > Settings > General > **Sign Out**, then the agent's account.
-3. **First contact**: from the iPhone, they send an iMessage to the agent's address. Somebody answers it in Messages on the Mac. Both bubbles must be blue. In that conversation, the Mac shows the number or address their iPhone really uses: it must be the one from question 3.
+3. **First contact**: from the iPhone, they send an iMessage to the agent's address. Somebody answers it in Messages on the Mac. Both bubbles must be blue. In that conversation, the Mac shows the number or address their iPhone really uses: it wins over the answer to question 3. Do this before step 4, which looks for that conversation.
 4. On the iPhone, they save the agent's address as a contact, with a name they like. For calls it matters: an iPhone can silence unknown callers.
+5. On the Mac, open that conversation and choose Conversation > **Hide Alerts**. Otherwise the Mac announces everything they write to you.
 
 ## 4. The program
 
@@ -90,7 +91,7 @@ printf %s "$HOME/.local/opt/erudi-phone/erudi-phone" | pbcopy
 open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
 ```
 
-They click **+**, press Shift-Command-G, paste, press Return, click Open, and switch it on. If another page opened: System Settings > Privacy & Security > Full Disk Access.
+They click **+**, press Shift-Command-G, paste, press Return, click Open, and switch it on. macOS asks for the password of the Mac or Touch ID, in a window that your screenshots may not show: if nothing seems to happen, ask them to look at the screen. Dragging the file into the list is another way: `open -R ~/.local/opt/erudi-phone/erudi-phone` shows it. If another page opened: System Settings > Privacy & Security > Full Disk Access.
 
 Then run `erudi-phone install`. It must say `"running":true`. If not, `why` tells what is missing: usually this permission, or the first contact.
 
@@ -100,11 +101,11 @@ Then run `erudi-phone install`. It must say `"running":true`. If not, `why` tell
 erudi-phone send --no-reply "Hello from your Mac."
 ```
 
-It must arrive on the iPhone. Exit code 4 means unknown: look at the iPhone before sending anything again. If they refused by mistake: Privacy & Security > Automation.
+It must arrive on the iPhone. Exit code 4 means unknown: look at the iPhone before sending anything again. A new account can also fail once with error 22: if the iPhone shows nothing, wait a minute and try one more time. If they refused by mistake: Privacy & Security > Automation.
 
 ## 5. You
 
-They type `/rename main`: messages and calls come to the session with that name.
+Messages and calls come to the session named `main`. This one has that name if it was started with `claude --name main`. If not, they type `/rename main`. If they would rather keep this session for something else, they open another terminal and run `mkdir -p ~/assistant && cd ~/assistant && claude --name main` there.
 
 - **Claude Code**: the plugin connects this session by itself. If this skill did not come with it: `claude plugin marketplace add erudi-app/erudi-phone && claude plugin install erudi-phone@erudi`, then they type `/reload-plugins`.
 - **Codex** (0.173 or newer): they keep this open in another terminal: `erudi-phone connect codex --session main`.
@@ -115,7 +116,11 @@ They type `/rename main`: messages and calls come to the session with that name.
 erudi-phone send "SETUP: did this reach you? Answer with any word."
 ```
 
-Their answer comes into this conversation by itself. Close the topic: `erudi-phone close <number>`. If they wanted messages only, go to step 7.
+Their answer comes into this conversation by itself. Close the topic: `erudi-phone close <number>`.
+
+**Voice messages.** Ask for one as well. If its text does not arrive, Apple did not transcribe it: suggest Whisper, which is free and stays on this Mac (points 5 and 6 below, `whisper_model` only, and `"language": "auto"` if they speak several languages).
+
+If they wanted messages only, go to step 7.
 
 ## 6. Phone calls
 
