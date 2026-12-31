@@ -28,7 +28,7 @@ jobs:
           lipo -create -output dist/erudi-phone target/aarch64-apple-darwin/release/erudi-phone target/x86_64-apple-darwin/release/erudi-phone
       - name: The licences of what is inside
         run: |
-          cargo install --locked cargo-about
+          cargo install --locked cargo-about --version 0.9.3 --features cli
           cargo about generate scripts/licences.hbs > dist/THIRD-PARTY-LICENCES.txt
       - uses: actions/upload-artifact@v4
         with: { name: unsigned, path: dist }
