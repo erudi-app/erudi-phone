@@ -14,6 +14,8 @@ The permission is granted to that one signed program, not to your terminal or to
 
 **Microphone**, for calls, is used on BlackHole, which carries your voice from the call.
 
+**Your Claude Code sessions**, only with `keep_session`: every minute, it reads which ones are open, their names and their folders, in `~/.claude/sessions`. It opens them in Terminal, so they have the permissions of Terminal, not those of Erudi Phone.
+
 ## What leaves the Mac
 
 | To | What | When |

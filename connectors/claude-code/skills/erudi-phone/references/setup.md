@@ -145,6 +145,7 @@ Run `erudi-phone check` once more. Then tell them in a few lines:
 
 - what works, and what does not;
 - how to use it: "message me if you need a decision", "call me when it is done". the Mac must be awake, and calls have not been tried with a locked screen or a closed lid. If they close their MacBook, offer [awake](https://github.com/rayanhanader/awake), and say what it does before installing it;
+- what they can add: an assistant that stays open, follows their other sessions and keeps their tasks. If they want it, follow [assistant.md](assistant.md);
 - how to go back: sign the agent out of Messages and FaceTime, sign in again with their own account, put FaceTime's Video menu back, and [remove the program](https://github.com/erudi-app/erudi-phone#good-to-know).
 
 If a step here was wrong or unclear, offer to [report it](https://github.com/erudi-app/erudi-phone/issues), without their name, number or addresses. Few Macs have been through this yet, so it helps.

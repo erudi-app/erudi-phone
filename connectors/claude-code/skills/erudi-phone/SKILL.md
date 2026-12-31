@@ -56,4 +56,6 @@ A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" 
 
 Not installed, or not finished: read [references/setup.md](references/setup.md) and follow it. You do most of the work, the user does what only they can.
 
+An assistant that is always there, with a role of its own, and a session that opens again by itself: [references/assistant.md](references/assistant.md).
+
 Something is wrong: run `erudi-phone check`, and follow its `->` lines. If the service does not run at all, read the end of `~/.local/state/erudi-phone/service.log`: usually Full Disk Access is missing for `~/.local/opt/erudi-phone/erudi-phone`, or there is no conversation with the owner yet. `listening` false: this session does not have the right name (`main`, unless changed), or nothing connects it. In Claude Code, that is the plugin (`/reload-plugins`). In Codex, the user keeps `erudi-phone connect codex --session <name>` open in a terminal.

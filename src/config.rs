@@ -59,6 +59,12 @@ pub struct Config {
     pub mac_voice: Option<String>,
     /// Command shared by programs that load a local model: `<command> acquire|release erudi-phone`.
     pub model_lock: Option<Vec<String>>,
+    /// Name of a Claude Code session to keep open: the one that receives the messages.
+    pub keep_session: Option<String>,
+    /// After a restart of the Mac, open the other sessions again too.
+    pub reopen_others: bool,
+    /// File that the kept session reads each time it is opened again.
+    pub session_role: Option<PathBuf>,
 }
 
 pub fn home() -> PathBuf {

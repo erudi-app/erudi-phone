@@ -6,6 +6,7 @@ mod conversation;
 mod core;
 mod ear;
 mod imessage;
+mod keep;
 mod live;
 mod pitch;
 mod process;

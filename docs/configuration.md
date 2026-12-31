@@ -12,6 +12,16 @@ Settings live in `~/.config/erudi-phone/config.json`. Run `erudi-phone install` 
 | `reminder` | First line of a reminder |
 | `gate` | A command run before anything is sent, such as `["my-status"]`. Nothing leaves when it fails, prints nothing or prints `OFF`. Use it as a do-not-disturb switch. When you call the agent yourself, it still picks up |
 
+## A session that stays open
+
+Claude Code only. [What it is for](../connectors/claude-code/skills/erudi-phone/references/assistant.md).
+
+| Key | Meaning |
+|---|---|
+| `keep_session` | Name of the session to keep open, the same as the plugin's `session`. Start it yourself once, in a folder of its own: in your home folder, Claude Code asks for your trust each time. It then opens again in Terminal within about a minute of being closed, and after a restart. After three attempts that fail, it tries once an hour |
+| `session_role` | Whole path of a file that this session reads each time it opens again |
+| `reopen_others` | After a restart of the Mac, also opens the other sessions that were open. `false` by default |
+
 ## Listening
 
 | Key | Meaning |
