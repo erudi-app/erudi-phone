@@ -1,11 +1,11 @@
 [package]
-name = "heyboss"
-version = "0.4.1"
+name = "erudi-phone"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-repository = "https://github.com/rayanhanader/heyboss"
-description = "Lets a coding agent reach its owner over iMessage or by phone, and get the replies as they arrive."
+repository = "https://github.com/erudi-app/erudi-phone"
+description = "Your coding agent texts and calls your iPhone, over iMessage and FaceTime Audio."
 
 [dependencies]
 accessibility-sys = "0.2"

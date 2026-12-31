@@ -229,7 +229,7 @@ impl Level {
         let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
         self.0 = peak.max(self.0 * 0.995).max(0.005);
         let gain = 0.5 / self.0;
-        samples.chunks_exact(3).map(|c| ((c[0] + c[1] + c[2]) / 3.0 * gain * 32_767.0) as i16).collect()
+        samples.as_chunks::<3>().0.iter().map(|c| ((c[0] + c[1] + c[2]) / 3.0 * gain * 32_767.0) as i16).collect()
     }
 }
 
@@ -237,7 +237,7 @@ impl Level {
 pub fn for_recognition(samples: &[f32]) -> Vec<i16> {
     let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
     let gain = if peak > 0.0 { (0.5 / peak).min(200.0) } else { 1.0 };
-    samples.chunks_exact(3).map(|c| ((c[0] + c[1] + c[2]) / 3.0 * gain * 32_767.0) as i16).collect()
+    samples.as_chunks::<3>().0.iter().map(|c| ((c[0] + c[1] + c[2]) / 3.0 * gain * 32_767.0) as i16).collect()
 }
 
 #[cfg(test)]
@@ -268,11 +268,11 @@ mod tests {
         assert_eq!(names(&ear.hear(&[sound(300, 0.004), sound(2300, 0.0)].concat())), ["start", "pause", "silence", "end"], "ready for the next one, a short one");
     }
 
-    /// On sounds of one's own: HEYBOSS_WAVS="a.wav:b.wav" (48 kHz mono) cargo test what_it_hears -- --ignored --nocapture
+    /// On sounds of one's own: ERUDI_PHONE_WAVS="a.wav:b.wav" (48 kHz mono) cargo test what_it_hears -- --ignored --nocapture
     #[test]
     #[ignore]
     fn what_it_hears() {
-        for file in std::env::var("HEYBOSS_WAVS").unwrap().split(':') {
+        for file in std::env::var("ERUDI_PHONE_WAVS").unwrap().split(':') {
             let samples: Vec<f32> = hound::WavReader::open(file).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0).collect();
             for (name, mut ear) in [("volume", Ear::default()), ("voice ", Ear::attentive())] {
                 let (mut out, mut spent) = (Vec::new(), Duration::ZERO);

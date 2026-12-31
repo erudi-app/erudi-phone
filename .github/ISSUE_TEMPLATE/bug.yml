@@ -1,0 +1,15 @@
+name: Something does not work
+description: Installing, messages, or calls
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened, description: "What you did, what you expected, and what happened instead. Please remove phone numbers and names." }
+    validations: { required: true }
+  - type: dropdown
+    attributes: { label: Where, options: [Installing, Messages, Calls, A connector, Something else] }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Versions, description: "erudi-phone --version, macOS version, and the language of macOS", placeholder: "0.5.0, macOS 26.5, English" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Log, description: "The end of ~/.local/state/erudi-phone/service.log. It does not hold what was said, but check it for names.", render: text }

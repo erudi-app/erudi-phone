@@ -17,7 +17,7 @@ use clap::{Parser, Subcommand};
 use service::Request;
 use std::io::Read;
 
-/// Reach the owner of this Mac over iMessage. Output is one JSON object per line.
+/// Erudi Phone: reach the owner of this Mac by iMessage or by phone. Output is one JSON object per line.
 #[derive(Parser)]
 #[command(version, after_help = "Exit codes: 0 ok, 1 failed, 3 sending is switched off, 4 uncertain (do not send again), 5 looks like a loop.")]
 struct Cli {

@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.heyboss.cli</string>
-  <key>CFBundleName</key><string>heyboss</string>
-  <key>NSMicrophoneUsageDescription</key><string>heyboss listens to your voice during a call it started with you.</string>
-  <key>NSAppleEventsUsageDescription</key><string>heyboss sends iMessages to you through Messages.</string>
+  <key>CFBundleIdentifier</key><string>app.erudi.phone</string>
+  <key>CFBundleName</key><string>Erudi Phone</string>
+  <key>NSMicrophoneUsageDescription</key><string>Erudi Phone listens to your voice during a call it started with you.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Erudi Phone sends iMessages to you through Messages.</string>
 </dict>
 </plist>

@@ -10,7 +10,7 @@ The price is latency: a coding session is slower than a speech model. Much of th
 
 ## FaceTime rather than a phone number
 
-No number to rent, no public server for webhooks, no per-minute fee, and the call arrives like any other. Macs have no public API for it, so heyboss reads FaceTime's banner through Accessibility and presses its buttons. That is the most fragile part, and it lives in one file. It also ties us to macOS and to the languages we know the buttons in.
+No number to rent, no public server for webhooks, no per-minute fee, and the call arrives like any other. Macs have no public API for it, so Erudi Phone reads FaceTime's banner through Accessibility and presses its buttons. That is the most fragile part, and it lives in one file. It also ties us to macOS and to the languages we know the buttons in.
 
 ## A second Apple Account
 
@@ -20,7 +20,7 @@ The agent writes to you from its own address, so its messages are easy to tell a
 
 The first version was a Python script. We rewrote it for three reasons:
 
-- **Permissions.** macOS grants Full Disk Access to a program. For a script, that means its interpreter, and so every Python script on the Mac. Here it is granted to one signed program. That narrows it, without being [a wall](privacy.md#what-heyboss-can-access).
+- **Permissions.** macOS grants Full Disk Access to a program. For a script, that means its interpreter, and so every Python script on the Mac. Here it is granted to one signed program. That narrows it, without being [a wall](privacy.md#what-erudi-phone-can-access).
 - **Sound.** The audio callback has a few milliseconds each time. No garbage collector, and data races are caught by the compiler.
 - **One file to install,** with nothing to keep in step around it.
 

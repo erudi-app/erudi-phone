@@ -1,6 +1,6 @@
 # Configuration
 
-Settings live in `~/.config/heyboss/config.json`. Run `heyboss install` after a change. Unknown keys are refused, so a typo cannot go unnoticed. Only `owner` is needed, and `heyboss install --owner` writes it.
+Settings live in `~/.config/erudi-phone/config.json`. Run `erudi-phone install` after a change. Unknown keys are refused, so a typo cannot go unnoticed. Only `owner` is needed, and `erudi-phone install --owner` writes it.
 
 ## Messages
 
@@ -21,7 +21,7 @@ Settings live in `~/.config/heyboss/config.json`. Run `heyboss install` after a 
 | `mistral_ear` | Mistral model for calls, such as `voxtral-mini-transcribe-realtime-3-1` |
 | `vocabulary` | Names and words to recognise. Mistral only |
 | `record_calls` | Keeps your side of the calls on disk, to compare recognisers. Off by default |
-| `model_lock` | A command shared by programs that load local models: `<command> acquire\|release heyboss` |
+| `model_lock` | A command shared by programs that load local models: `<command> acquire\|release erudi-phone` |
 
 ## Voice
 

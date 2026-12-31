@@ -40,7 +40,7 @@ So the plugin changes the model during a call, and leaves the effort alone.
 
 At 540,000 tokens, Sonnet needed 2.7 to 4.5 s for its first sentence and lost its advantage. Hence our two recommendations: `call_model: "sonnet"`, and [`compact_at: 20`](configuration.md#the-claude-code-plugin).
 
-Another model has to read the whole conversation once. heyboss makes it do so before your phone rings.
+Another model has to read the whole conversation once. Erudi Phone makes it do so before your phone rings.
 
 ## Telling a voice from a noise
 
@@ -55,8 +55,8 @@ Score given by the detector, from 0 to 1. A voice starts at 0.8 and goes on abov
 
 ## Two surprises
 
-- **launchd slows background programs down.** Short sleeps were stretched so much that a call rang for 16 s before heyboss noticed it. With `ProcessType: Interactive`, 5 s.
-- **A voice that has not been used for a while** can take ten seconds to wake up. heyboss says a word to it, silently, before each call.
+- **launchd slows background programs down.** Short sleeps were stretched so much that a call rang for 16 s before Erudi Phone noticed it. With `ProcessType: Interactive`, 5 s.
+- **A voice that has not been used for a while** can take ten seconds to wake up. Erudi Phone says a word to it, silently, before each call.
 
 ## Cost
 

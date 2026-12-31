@@ -2,8 +2,8 @@
 # Signs a binary with a local certificate, so that macOS keeps its permissions from one build to the next.
 # Usage: scripts/sign.sh <binary>
 set -euo pipefail
-dir="$HOME/.config/heyboss-signing"; keychain="$dir/signing.keychain-db"
-name="heyboss local signing"
+dir="$HOME/.config/erudi-phone-signing"; keychain="$dir/signing.keychain-db"
+name="Erudi Phone local signing"
 
 if [ ! -f "$keychain" ]; then
   mkdir -p -m 700 "$dir"
@@ -22,11 +22,11 @@ if [ ! -f "$keychain" ]; then
 fi
 
 security unlock-keychain -p "$(cat "$dir/password")" "$keychain"
-identity=$(security find-identity -p codesigning "$keychain" | awk '/heyboss/ {print $2; exit}')
+identity=$(security find-identity -p codesigning "$keychain" | awk '/Erudi Phone/ {print $2; exit}')
 
 # codesign only looks in the search list: add ours for the time of one signature.
 before=(); while IFS= read -r line; do before+=("$line"); done < <(security list-keychains -d user | sed -E 's/^ *"(.*)"$/\1/')
 trap 'security list-keychains -d user -s "${before[@]}"' EXIT
 security list-keychains -d user -s "${before[@]}" "$keychain"
-codesign --force -s "$identity" -i dev.heyboss.cli "$1"
+codesign --force -s "$identity" -i app.erudi.phone "$1"
 codesign --verify --strict "$1"

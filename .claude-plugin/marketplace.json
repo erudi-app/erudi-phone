@@ -1,13 +1,17 @@
 {
-  "name": "heyboss",
+  "name": "erudi",
   "owner": {
-    "name": "heyboss"
+    "name": "Erudi",
+    "url": "https://www.erudi.app"
+  },
+  "metadata": {
+    "description": "Claude Code plugins by Erudi, the sovereign open source AI workspace."
   },
   "plugins": [
     {
-      "name": "heyboss-inbox",
-      "source": "./mod/heyboss-inbox",
-      "description": "Puts the owner's iMessages and phone calls into one Claude Code session as soon as they arrive."
+      "name": "erudi-phone",
+      "source": "./connectors/claude-code",
+      "description": "Your Claude Code session texts and calls your iPhone, and you answer it from there."
     }
   ]
 }

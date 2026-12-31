@@ -104,7 +104,7 @@ impl CallTools {
     fn keep(&self, text: &str, on_disk: bool) -> bool {
         let file = self.file(text);
         if let Some(bytes) = std::fs::read(&file).ok().filter(|b| !b.is_empty()) {
-            let samples = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            let samples = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
             self.prepared.lock().unwrap().insert(text.into(), samples);
             return false;
         }
@@ -264,7 +264,7 @@ mod tests {
             let (line, heard) = std::sync::mpsc::channel::<Vec<f32>>();
             let t = talk.clone();
             std::thread::spawn(move || t.listen(&[], &heard, || false));
-            let voice: Vec<f32> = hound::WavReader::open(std::env::var("HEYBOSS_WAVS").unwrap()).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0 * 0.03).collect();
+            let voice: Vec<f32> = hound::WavReader::open(std::env::var("ERUDI_PHONE_WAVS").unwrap()).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0 * 0.03).collect();
             for part in voice.chunks(960).map(<[f32]>::to_vec).chain(std::iter::repeat_n(vec![0.0; 960], 120)) {
                 let _ = line.send(part);
                 std::thread::sleep(Duration::from_millis(5));
@@ -310,12 +310,12 @@ mod tests {
         }
     }
 
-    /// Real service, as faint as a real call: HEYBOSS_WAVS="a.wav:b.wav" (48 kHz mono) cargo test faint_line -- --ignored --nocapture
+    /// Real service, as faint as a real call: ERUDI_PHONE_WAVS="a.wav:b.wav" (48 kHz mono) cargo test faint_line -- --ignored --nocapture
     #[test]
     #[ignore]
     fn faint_line() {
         let tools = CallTools::new(&crate::config::load().unwrap()).unwrap();
-        for file in std::env::var("HEYBOSS_WAVS").unwrap().split(':') {
+        for file in std::env::var("ERUDI_PHONE_WAVS").unwrap().split(':') {
             let samples: Vec<f32> = hound::WavReader::open(file).unwrap().into_samples::<i16>().map(|s| s.unwrap() as f32 / 32_768.0 * 0.03).collect();
             let start = Instant::now();
             for (i, part) in samples.chunks(960).enumerate() {

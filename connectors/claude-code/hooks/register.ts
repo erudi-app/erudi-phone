@@ -25,8 +25,8 @@ function prompt(line: string): Entry {
   const event = JSON.parse(line)
   const from = ['reply', 'reaction', 'voice', 'transcript', 'edited', 'unsent'].includes(event.type)
     ? 'iMessage from the owner'
-    : 'Notice from heyboss'
-  return { id: event.event, text: `${from} (follow the heyboss skill): ${line}` }
+    : 'Notice from erudi-phone'
+  return { id: event.event, text: `${from} (follow the Erudi Phone skill): ${line}` }
 }
 
 type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; just_said?: string; unreadable?: boolean; opening_not_said?: string; waiting?: boolean; called?: boolean }
@@ -50,7 +50,7 @@ function spoken(words: Words, turn: number, byOwner: boolean, language: string |
     ...notes,
     // Thinking first costs one to four seconds of silence.
     'Do not think before writing: your very first token is the first spoken word of the answer.',
-    turn % RULES_EVERY !== 0 ? `Read aloud as you write it: short, spoken, at once, ${inLanguage}.` : `Everything you write now is read aloud as you write it. Answer at once, ${inLanguage}, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (heyboss skill, phone calls)`,
+    turn % RULES_EVERY !== 0 ? `Read aloud as you write it: short, spoken, at once, ${inLanguage}.` : `Everything you write now is read aloud as you write it. Answer at once, ${inLanguage}, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (Erudi Phone skill, phone calls)`,
   ].join('\n')
 }
 
@@ -81,7 +81,7 @@ async function open($: EngineInterface, model: string | null): Promise<void> {
   await hangUp($)
   const home = await $.env.get('HOME')
   call = { answer: 0, speaker: null, turns: 0, byOwner: false, language: null, model }
-  call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/heyboss`, 'speak'] })).token
+  call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/erudi-phone`, 'speak'] })).token
 }
 
 async function hangUp($: EngineInterface): Promise<void> {
@@ -126,7 +126,7 @@ async function deliver($: EngineInterface, entry: Entry): Promise<void> {
     // wait: false enters a running turn after its current tool calls, and starts one when idle.
     const result = await $.prompt.submit({ text: entry.text, wait: false })
     if (result.drop !== undefined) throw new Error(result.drop)
-    await $.process.run([`${home}/.local/bin/heyboss`, 'seen', String(entry.id)])
+    await $.process.run([`${home}/.local/bin/erudi-phone`, 'seen', String(entry.id)])
   } catch (error) {
     $.ui.log(`message kept for later: ${error}`, { to: 'debug' })
     pending.push(entry)
@@ -144,7 +144,7 @@ async function listen($: EngineInterface): Promise<void> {
   const home = await $.env.get('HOME')
   let buffer = ''
   let calls = Promise.resolve() // one after the other, in order
-  for await (const { stream, text } of $.process.spawn({ argv: [`${home}/.local/bin/heyboss`, 'listen'] })) {
+  for await (const { stream, text } of $.process.spawn({ argv: [`${home}/.local/bin/erudi-phone`, 'listen'] })) {
     if (stream !== 'stdout') continue
     buffer += text
     const lines = buffer.split('\n')

@@ -210,7 +210,7 @@ mod tests {
     #[ignore]
     fn turn_events() {
         let key = crate::speaker::mistral_key().unwrap();
-        let files = std::env::var("HEYBOSS_WAVS").unwrap();
+        let files = std::env::var("ERUDI_PHONE_WAVS").unwrap();
         let files: Vec<&str> = files.split(':').collect();
         std::thread::scope(|s| {
             for files in files.chunks(4) {
@@ -237,20 +237,20 @@ mod tests {
         });
     }
 
-    /// Real service, real time: HEYBOSS_WAVS="a.wav:b.wav" (16 kHz mono) cargo test live_delay -- --ignored --nocapture
+    /// Real service, real time: ERUDI_PHONE_WAVS="a.wav:b.wav" (16 kHz mono) cargo test live_delay -- --ignored --nocapture
     #[test]
     #[ignore]
     fn live_delay() {
         let key = crate::speaker::mistral_key().unwrap();
-        let files = std::env::var("HEYBOSS_WAVS").unwrap();
+        let files = std::env::var("ERUDI_PHONE_WAVS").unwrap();
         std::thread::scope(|s| {
             for delay in [240, 480, 960] {
                 let (key, files) = (&key, &files);
                 s.spawn(move || {
                     let start = Instant::now();
-                    let live = Live::connect_with(key, "voxtral-mini-transcribe-realtime-3-1", Some("fr"), &["Alex".into(), "heyboss".into()], delay).unwrap();
+                    let live = Live::connect_with(key, "voxtral-mini-transcribe-realtime-3-1", Some("fr"), &["Alex".into(), "erudi-phone".into()], delay).unwrap();
                     println!("delay {delay}: connected in {:?}", start.elapsed());
-                    if let Ok(idle) = std::env::var("HEYBOSS_IDLE") {
+                    if let Ok(idle) = std::env::var("ERUDI_PHONE_IDLE") {
                         std::thread::sleep(Duration::from_secs(idle.parse().unwrap()));
                         println!("delay {delay}: broken after {idle} s of silence: {}", live.broken());
                     }

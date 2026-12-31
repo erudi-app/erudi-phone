@@ -278,6 +278,7 @@ impl Conversation {
         }
     }
 
+    #[allow(clippy::wrong_self_convention)] // from the agent, not a constructor
     pub fn from_agent(&self, message: FromAgent) {
         let mut turn = self.turn.lock().unwrap();
         let mut step = false;

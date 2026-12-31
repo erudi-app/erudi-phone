@@ -4,7 +4,7 @@ First make iMessage work ([Install](../README.md#install)). Then open FaceTime a
 
 ## 1. Two audio devices
 
-FaceTime must hear the agent instead of your microphone, and heyboss must hear you instead of the speakers. [BlackHole](https://github.com/ExistentialAudio/BlackHole) provides both:
+FaceTime must hear the agent instead of your microphone, and Erudi Phone must hear you instead of the speakers. [BlackHole](https://github.com/ExistentialAudio/BlackHole) provides both:
 
 ```bash
 brew install blackhole-2ch blackhole-16ch
@@ -21,12 +21,12 @@ FaceTime calls you make by hand on this Mac will use them too, until you change 
 
 ## 2. Permissions
 
-System Settings > Privacy & Security, for `~/.local/opt/heyboss/heyboss`:
+System Settings > Privacy & Security, for `~/.local/opt/erudi-phone/erudi-phone`:
 
 - **Accessibility**, to find and press the call buttons. Click +, then ⇧⌘G to paste the path.
 - **Microphone**, asked at the first call, so make that one while you are at the Mac. It listens to BlackHole, not to your room.
 
-If you use AirPlay or share your screen, allow notifications meanwhile (System Settings > Notifications). Otherwise macOS hides incoming calls, and heyboss cannot see them.
+If you use AirPlay or share your screen, allow notifications meanwhile (System Settings > Notifications). Otherwise macOS hides incoming calls, and Erudi Phone cannot see them.
 
 ## 3. Something to listen with
 
@@ -34,14 +34,14 @@ Either Whisper, on your Mac, or [Mistral](#better-ears-and-a-better-voice), fast
 
 ```bash
 brew install whisper-cpp
-mkdir -p ~/.local/share/heyboss
-curl -L -o ~/.local/share/heyboss/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+mkdir -p ~/.local/share/erudi-phone
+curl -L -o ~/.local/share/erudi-phone/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
 ```
 
-Then add its whole path to `~/.config/heyboss/config.json`, and run `heyboss install`:
+Then add its whole path to `~/.config/erudi-phone/config.json`, and run `erudi-phone install`:
 
 ```json
-"whisper_model": "/Users/you/.local/share/heyboss/ggml-large-v3-turbo-q5_0.bin"
+"whisper_model": "/Users/you/.local/share/erudi-phone/ggml-large-v3-turbo-q5_0.bin"
 ```
 
 ## 4. Try it
@@ -55,11 +55,11 @@ To call it yourself, set `answer_calls_from` to your name exactly as FaceTime sh
 Both are optional, and each needs your own key. Keys stay in the macOS keychain, never in a file. Each command asks for the key without showing it:
 
 ```bash
-security add-generic-password -a "$USER" -s heyboss-mistral -w
-security add-generic-password -a "$USER" -s heyboss-elevenlabs -w
+security add-generic-password -a "$USER" -s erudi-phone-mistral -w
+security add-generic-password -a "$USER" -s erudi-phone-elevenlabs -w
 ```
 
-Then add these to `~/.config/heyboss/config.json`, and keep what is already there:
+Then add these to `~/.config/erudi-phone/config.json`, and keep what is already there:
 
 ```json
 "mistral_ear": "voxtral-mini-transcribe-realtime-3-1",
@@ -68,7 +68,7 @@ Then add these to `~/.config/heyboss/config.json`, and keep what is already ther
 "call_model": "sonnet"
 ```
 
-Run `heyboss install` to apply. Give the ElevenLabs key a monthly limit; when it is reached, the macOS voice takes over and the agent is told.
+Run `erudi-phone install` to apply. Give the ElevenLabs key a monthly limit; when it is reached, the macOS voice takes over and the agent is told.
 
 ## During a call
 
@@ -81,9 +81,9 @@ Run `heyboss install` to apply. Give the ElevenLabs key a monthly limit; when it
 
 | What you notice | Try |
 |---|---|
-| It does not ring | `heyboss status`: `listening` must be true, so the session must have the plugin and the right name. Then read the `error` that `heyboss call` prints |
+| It does not ring | `erudi-phone status`: `listening` must be true, so the session must have the plugin and the right name. Then read the `error` that `erudi-phone call` prints |
 | It rings, then silence | The two devices in FaceTime's Video menu, and 48,000 Hz |
-| It does not hear you | The Microphone permission. In `~/.local/state/heyboss/service.log`, "heard N words" tells you what got through |
-| It never picks up | `answer_calls_from` must match the name in the banner exactly. Remove it, run `heyboss install` and call again: the log then shows what the banner says |
+| It does not hear you | The Microphone permission. In `~/.local/state/erudi-phone/service.log`, "heard N words" tells you what got through |
+| It never picks up | `answer_calls_from` must match the name in the banner exactly. Remove it, run `erudi-phone install` and call again: the log then shows what the banner says |
 | The voice suddenly changes | A voice service failed: `voice_trouble` in the event at the end of the call says why |
 | Long silences before answers | The conversation is probably long: see [Performance](performance.md) |

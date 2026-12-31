@@ -6,7 +6,7 @@ One Rust program runs in the background under launchd. A small TypeScript plugin
 flowchart LR
   you((You)) <-->|iMessage| messages[Messages]
   you <-->|FaceTime Audio| facetime[FaceTime]
-  messages <-->|database, AppleScript| service[heyboss service]
+  messages <-->|database, AppleScript| service[erudi-phone service]
   facetime <-->|BlackHole, Accessibility| service
   service <-->|Unix socket| plugin[Claude Code plugin]
   plugin <--> session[Your session]
@@ -14,7 +14,7 @@ flowchart LR
 
 ## A message
 
-1. `heyboss send` hands the text to the service, which sends it through Messages and checks in the database that it left.
+1. `erudi-phone send` hands the text to the service, which sends it through Messages and checks in the database that it left.
 2. The question becomes a *topic*, reminded about every hour until you answer. When a message does not get through, the next try waits six hours.
 3. When you reply, Messages writes to its database and the kernel wakes the service up.
 4. The plugin puts the event in the conversation. That starts a turn if the session is idle, or joins the running one.
@@ -27,7 +27,7 @@ A message whose fate is unknown is never sent again automatically: twice is wors
 ```mermaid
 sequenceDiagram
   participant Y as You
-  participant S as heyboss service
+  participant S as erudi-phone service
   participant P as Plugin
   participant C as Claude Code session
   Y->>S: voice, 20 ms at a time
@@ -65,4 +65,4 @@ sequenceDiagram
 | `src/conversation.rs` | Who talks when. The heart of a call, without any audio or network |
 | `src/speaker.rs`, `src/pitch.rs` | Sentences into speech, playback, speed and pitch |
 | `src/tools.rs` | Which recogniser and which voice, and what replaces them when they fail |
-| `mod/heyboss-inbox` | The Claude Code plugin |
+| `connectors/claude-code` | The Claude Code plugin |

@@ -81,12 +81,12 @@ fn release(config: &Config) {
 
 fn lock(config: &Config, action: &str) -> Result<bool> {
     let Some([program, args @ ..]) = config.model_lock.as_deref() else { return Ok(true) };
-    Ok(process::run(Command::new(program).args(args).args([action, "heyboss"]), Duration::from_secs(10))?.ok)
+    Ok(process::run(Command::new(program).args(args).args([action, "erudi-phone"]), Duration::from_secs(10))?.ok)
 }
 
 /// A separate process, so that the memory comes back as soon as it is done.
 fn whisper(file: &Path, model: &Path, language: &str) -> Result<String> {
-    let wav = std::env::temp_dir().join(format!("heyboss-{}.wav", std::process::id()));
+    let wav = std::env::temp_dir().join(format!("erudi-phone-{}.wav", std::process::id()));
     let result = (|| {
         must_run(Command::new("/usr/bin/afconvert").args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"]).arg(file).arg(&wav), 60)?;
         let program = ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"].into_iter().find(|p| Path::new(p).exists())
@@ -200,7 +200,7 @@ mod tests {
     #[test]
     fn the_lock_command_gets_the_action_and_our_name() {
         assert!(lock(&Config::default(), "acquire").unwrap());
-        assert!(lock(&config("[ \"$1 $2\" = 'acquire heyboss' ]"), "acquire").unwrap());
+        assert!(lock(&config("[ \"$1 $2\" = 'acquire erudi-phone' ]"), "acquire").unwrap());
         assert!(!lock(&config("exit 1"), "acquire").unwrap());
     }
 
@@ -216,12 +216,12 @@ mod tests {
         assert_eq!(calls(), "acquire\nrelease\nacquire\n");
     }
 
-    /// HEYBOSS_AUDIO=file HEYBOSS_CONFIG=config.json cargo test real_audio -- --ignored --nocapture
+    /// ERUDI_PHONE_AUDIO=file ERUDI_PHONE_CONFIG=config.json cargo test real_audio -- --ignored --nocapture
     #[test]
     #[ignore = "loads the real model"]
     fn real_audio() {
         let start = std::time::Instant::now();
-        let text = transcribe(&crate::config::load().unwrap(), Path::new(&std::env::var("HEYBOSS_AUDIO").unwrap())).unwrap();
+        let text = transcribe(&crate::config::load().unwrap(), Path::new(&std::env::var("ERUDI_PHONE_AUDIO").unwrap())).unwrap();
         println!("{:?} in {:?}", text, start.elapsed());
     }
 }

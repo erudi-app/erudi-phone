@@ -211,12 +211,12 @@ pub fn run() -> Result<()> {
     let dir = config::state_dir();
     std::fs::create_dir_all(&dir)?;
     if UnixStream::connect(config::socket_path()).is_ok() {
-        bail!("another heyboss service is already running");
+        bail!("another erudi-phone service is already running");
     }
     crate::voice::clean_up(&config); // left behind if the service died while transcribing
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     if config.chat_id == 0 {
-        let owner = config.owner.as_deref().context("the owner is unknown: heyboss install --owner <phone number or address>")?;
+        let owner = config.owner.as_deref().context("the owner is unknown: erudi-phone install --owner <phone number or address>")?;
         config.chat_id = Messages::new(database(), 0).conversation_with(owner)?;
     }
     let chat_id = config.chat_id;
@@ -231,7 +231,7 @@ pub fn run() -> Result<()> {
     let ours = (config.owner.clone().unwrap_or_default(), config.account.clone().unwrap_or_default());
     let host = Mac { gate: config.gate.clone() };
     let reminder = config.reminder.clone().unwrap_or_else(|| "Reminder, still waiting for your answer:".into());
-    let db = Connection::open(dir.join("heyboss.db"))?;
+    let db = Connection::open(dir.join("erudi-phone.db"))?;
     let core = Arc::new(Core::new(db, Box::new(phone()), Box::new(host), ours.clone(), reminder, start)?);
     if ours != (chat.sender, chat.account.clone()) {
         core.report(&format!("addresses:{}", chat.account), json!({"type": "addresses_changed"}))?;
@@ -375,7 +375,7 @@ pub fn ask(request: &Request) -> Result<i32> {
 
 fn ask_at(path: &Path, request: &Request, stdout: &mut impl Write) -> Result<i32> {
     let mut stream = UnixStream::connect(path)
-        .context("the heyboss service is not running. The end of ~/.local/state/heyboss/service.log says why: often Full Disk Access, or no conversation with the owner yet")?;
+        .context("the erudi-phone service is not running. The end of ~/.local/state/erudi-phone/service.log says why: often Full Disk Access, or no conversation with the owner yet")?;
     writeln!(stream, "{}", serde_json::to_string(request)?)?;
     if matches!(request, Request::Listen) {
         exit_with_parent();
@@ -406,7 +406,7 @@ fn ask_at(path: &Path, request: &Request, stdout: &mut impl Write) -> Result<i32
 
 /// Passes standard input on to the service, for the length of the session.
 pub fn speak() -> Result<i32> {
-    let mut stream = UnixStream::connect(config::socket_path()).context("the heyboss service is not running")?;
+    let mut stream = UnixStream::connect(config::socket_path()).context("the erudi-phone service is not running")?;
     writeln!(stream, "{}", serde_json::to_string(&Request::Speak)?)?;
     std::io::copy(&mut std::io::stdin().lock(), &mut stream)?;
     Ok(0)
@@ -427,7 +427,7 @@ fn exit_with_parent() {
 
 // ---- installation
 
-const LABEL: &str = "dev.heyboss.service";
+const LABEL: &str = "app.erudi.phone.service";
 
 fn agent_path() -> PathBuf {
     config::home().join(format!("Library/LaunchAgents/{LABEL}.plist"))

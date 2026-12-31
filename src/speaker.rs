@@ -67,7 +67,7 @@ fn plain(text: &str) -> String {
 }
 
 pub fn mistral_key() -> Result<String> {
-    key("heyboss-mistral")
+    key("erudi-phone-mistral")
 }
 
 fn key(service: &str) -> Result<String> {
@@ -105,7 +105,7 @@ impl Voice {
         let (pitch, speed) = (config.voice_pitch.unwrap_or(1.0).clamp(0.5, 1.5), config.voice_speed.unwrap_or(1.0).clamp(0.5, 2.0));
         if let Some(voice) = &config.eleven_voice {
             let model = config.eleven_model.clone().unwrap_or_else(|| "eleven_v4_turbo".into());
-            return Ok(Voice::Eleven { key: key("heyboss-elevenlabs")?, voice: voice.clone(), model, pitch, speed });
+            return Ok(Voice::Eleven { key: key("erudi-phone-elevenlabs")?, voice: voice.clone(), model, pitch, speed });
         }
         let Some(voice) = &config.mistral_voice else {
             return Ok(Self::mac(config));
@@ -119,7 +119,7 @@ impl Voice {
     pub fn say(&self, text: &str, patient: bool, mut sound: impl FnMut(Vec<f32>) -> bool) -> Result<()> {
         match self {
             Voice::Mac { name } => {
-                let file = std::env::temp_dir().join(format!("heyboss-say-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
+                let file = std::env::temp_dir().join(format!("erudi-phone-say-{}-{:?}.wav", std::process::id(), std::thread::current().id()));
                 let done = process::run(Command::new("/usr/bin/say").args(if name.is_empty() { vec![] } else { vec!["-v", name] }).args(["--data-format=LEI16@48000", "-o"]).arg(&file).arg("--").arg(text), Duration::from_secs(30));
                 let samples = hound::WavReader::open(&file).context("say produced nothing").and_then(|r| Ok(r.into_samples::<i16>().collect::<Result<Vec<_>, _>>()?));
                 let _ = std::fs::remove_file(&file);
@@ -200,7 +200,7 @@ impl Pcm24 {
         self.rest.extend(bytes);
         let whole = self.rest.len() / 2 * 2;
         let ready: Vec<u8> = self.rest.drain(..whole).collect();
-        ready.chunks_exact(2).flat_map(|b| {
+        ready.as_chunks::<2>().0.iter().flat_map(|b| {
             let s = i16::from_le_bytes([b[0], b[1]]) as f32 / 32_768.0;
             let middle = (self.last + s) / 2.0;
             self.last = s;
@@ -212,7 +212,7 @@ impl Pcm24 {
         self.rest.extend(bytes);
         let whole = self.rest.len() / 4 * 4;
         let ready: Vec<u8> = self.rest.drain(..whole).collect();
-        ready.chunks_exact(4).flat_map(|b| {
+        ready.as_chunks::<4>().0.iter().flat_map(|b| {
             let s = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
             let middle = (self.last + s) / 2.0;
             self.last = s;
@@ -429,7 +429,7 @@ impl Player {
 mod tests {
     use super::*;
 
-    /// Real service: cargo test real_voice -- --ignored --nocapture. Writes /tmp/heyboss-voice.wav.
+    /// Real service: cargo test real_voice -- --ignored --nocapture. Writes /tmp/erudi-phone-voice.wav.
     #[test]
     #[ignore]
     fn real_voice() {
@@ -454,7 +454,7 @@ mod tests {
             firsts.sort();
             println!("expressive {expressiveness:?}, pitch {pitch:?}, speed {speed:?}: first sound {firsts:?} ms, {:.1} s", all.len() as f32 / 48_000.0);
             let spec = hound::WavSpec { channels: 1, sample_rate: 48_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-            let mut wav = hound::WavWriter::create("/tmp/heyboss-voice.wav", spec).unwrap();
+            let mut wav = hound::WavWriter::create("/tmp/erudi-phone-voice.wav", spec).unwrap();
             all.iter().for_each(|s| wav.write_sample((s.clamp(-1.0, 1.0) * 32_767.0) as i16).unwrap());
         }
     }

@@ -30,10 +30,10 @@ pub struct Config {
     pub record_calls: bool,
     /// Names and words to recognise.
     pub vocabulary: Vec<String>,
-    /// Voice of calls: a Mistral voice (key in the keychain, service "heyboss-mistral"), or a macOS one.
+    /// Voice of calls: a Mistral voice (key in the keychain, service "erudi-phone-mistral"), or a macOS one.
     pub mistral_voice: Option<String>,
     pub mistral_model: Option<String>,
-    /// An ElevenLabs voice instead (key in the keychain, service "heyboss-elevenlabs"). It answers faster.
+    /// An ElevenLabs voice instead (key in the keychain, service "erudi-phone-elevenlabs"). It answers faster.
     pub eleven_voice: Option<String>,
     pub eleven_model: Option<String>,
     /// Language of the answers, in English ("English", "French"). By default, the one the owner speaks.
@@ -57,7 +57,7 @@ pub struct Config {
     /// 1.5 is half as fast again.
     pub voice_speed: Option<f64>,
     pub mac_voice: Option<String>,
-    /// Command shared by programs that load a local model: `<command> acquire|release heyboss`.
+    /// Command shared by programs that load a local model: `<command> acquire|release erudi-phone`.
     pub model_lock: Option<Vec<String>>,
 }
 
@@ -66,11 +66,11 @@ pub fn home() -> PathBuf {
 }
 
 pub fn state_dir() -> PathBuf {
-    std::env::var_os("HEYBOSS_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state/heyboss"))
+    std::env::var_os("ERUDI_PHONE_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state/erudi-phone"))
 }
 
 pub fn config_path() -> PathBuf {
-    std::env::var_os("HEYBOSS_CONFIG").map(PathBuf::from).unwrap_or_else(|| home().join(".config/heyboss/config.json"))
+    std::env::var_os("ERUDI_PHONE_CONFIG").map(PathBuf::from).unwrap_or_else(|| home().join(".config/erudi-phone/config.json"))
 }
 
 pub fn socket_path() -> PathBuf {

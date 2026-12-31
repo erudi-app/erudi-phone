@@ -314,7 +314,7 @@ fn check_rate(name: &str, rate: u32) -> Result<()> {
 /// Rings the owner. Returns once they have answered, or says why not.
 pub fn ring(owner: &str) -> Result<()> {
     if !trusted() {
-        bail!("heyboss is not allowed to press the call button (System Settings > Privacy & Security > Accessibility)");
+        bail!("Erudi Phone is not allowed to press the call button (System Settings > Privacy & Security > Accessibility)");
     }
     if state() != State::Idle {
         bail!("another call is in progress");

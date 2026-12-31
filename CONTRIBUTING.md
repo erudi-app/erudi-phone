@@ -6,7 +6,7 @@ Thank you for helping. Bug reports from a fresh install are as useful as code.
 
 ```bash
 cargo test                               # sends nothing, calls nobody
-claude plugin test mod/heyboss-inbox     # the Claude Code plugin
+claude plugin test connectors/claude-code     # the Claude Code plugin
 scripts/install.sh                       # builds, signs, and restarts the service
 ```
 
@@ -18,7 +18,7 @@ Who talks when is decided in `src/conversation.rs`, without audio or network, so
 
 ### Add a language
 
-heyboss finds FaceTime's buttons by their labels, in English and French so far. Add yours to `HANG_UP`, `CALL`, `ACCEPT` and `DECLINE` in `src/call.rs`, and the words that follow the caller's name in `is_from`. For how people say "ok" or "stop", see `only_listening` and `wants_silence` in `src/conversation.rs`.
+Erudi Phone finds FaceTime's buttons by their labels, in English and French so far. Add yours to `HANG_UP`, `CALL`, `ACCEPT` and `DECLINE` in `src/call.rs`, and the words that follow the caller's name in `is_from`. For how people say "ok" or "stop", see `only_listening` and `wants_silence` in `src/conversation.rs`.
 
 ### Add a voice
 
@@ -26,7 +26,7 @@ A variant of `Voice` in `src/speaker.rs` that calls `sound` with 48 kHz samples 
 
 ### Add another agent
 
-`heyboss listen` prints one JSON event per line, `heyboss seen` acknowledges it, and `heyboss speak` reads the answer during a call. The Claude Code plugin is about 200 lines around those three.
+`erudi-phone listen` prints one JSON event per line, `erudi-phone seen` acknowledges it, and `erudi-phone speak` reads the answer during a call. The Claude Code plugin is about 200 lines around those three.
 
 ## Pull requests
 
