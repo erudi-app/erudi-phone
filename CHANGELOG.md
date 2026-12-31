@@ -10,9 +10,15 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - A connector for Codex: `erudi-phone connect codex`.
 - A guide to [write a connector](docs/connectors.md). Every line that concerns the agent now carries the `prompt` to give it.
 
+### Changed
+
+- The installation guide starts from nothing: the second Apple Account, where to sign in, and what to paste to your agent so that it does the rest.
+
 ### Fixed
 
 - Calls stopped working after a restart of the Mac, because macOS hid the buttons of FaceTime. They are shown again by themselves. [What this changes on your Mac](docs/privacy.md#what-erudi-phone-can-access).
+- Adding a setting by hand could make the configuration unreadable: only what you set is written in it now.
+- A voice whose key is missing no longer makes the call fail: the macOS voice speaks instead.
 
 ## 0.5.0 - 2026-12-31
 
