@@ -442,9 +442,9 @@ impl Core {
         Ok(self.db().query_row("SELECT guid FROM voices WHERE state='waiting' AND next_try<=? ORDER BY next_try, since, rowid LIMIT 1", [self.host.now()], |r| r.get(0)).optional()?)
     }
 
-    /// Whether the last voice message that was dealt with could not be turned into text.
+    /// Whether the last voice message with a sound could not be turned into text. After a day, it is not worth a notice any more.
     pub fn voice_failed(&self) -> Result<bool> {
-        let last: Option<String> = self.db().query_row("SELECT state FROM voices WHERE state!='waiting' ORDER BY since DESC, rowid DESC LIMIT 1", [], |r| r.get(0)).optional()?;
+        let last: Option<String> = self.db().query_row("SELECT state FROM voices WHERE state NOT IN ('waiting', 'missing') AND since>? ORDER BY since DESC, rowid DESC LIMIT 1", [self.host.now() - 86_400.0], |r| r.get(0)).optional()?;
         Ok(last.as_deref() == Some("failed"))
     }
 
@@ -478,7 +478,7 @@ impl Core {
         let now = self.host.now();
         let since: f64 = self.db().query_row("SELECT since FROM voices WHERE guid=?", [guid], |r| r.get(0))?;
         if now - since > VOICE_FILE {
-            return self.finish_voice(guid, "failed", "transcript_failed", json!({"transcript": "failed", "error": "the audio never arrived on this Mac"}));
+            return self.finish_voice(guid, "missing", "transcript_failed", json!({"transcript": "failed", "error": "the audio never arrived on this Mac"}));
         }
         self.db().execute("UPDATE voices SET next_try=? WHERE guid=?", params![now + 20.0, guid])?;
         Ok(())
