@@ -17,6 +17,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 ### Fixed
 
 - Calls stopped working after a restart of the Mac, because macOS hid the buttons of FaceTime. They are shown again by themselves. [What this changes on your Mac](docs/privacy.md#what-erudi-phone-can-access).
+- A voicemail that picks up is no longer taken for the owner: Erudi Phone hangs up at once, and says so (`voicemail` in `call_ended`). French and English.
 - Adding a setting by hand could make the configuration unreadable: only what you set is written in it now.
 - An owner's email address with a hyphen was not recognised.
 - `erudi-phone check` no longer reports a missing agent while its connector is coming back.

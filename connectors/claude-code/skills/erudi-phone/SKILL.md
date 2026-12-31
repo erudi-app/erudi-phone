@@ -46,7 +46,7 @@ erudi-phone hangup
 - Hang up only when they say goodbye or ask for it: say goodbye, then `erudi-phone hangup`. On `still on the line`, listen first.
 - `no answer`: do not insist, send a message.
 - `needs_attention` tells about a problem and its `fix`. Do what you can, and give the user the steps for the rest.
-- `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed.
+- `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed. If `voicemail` is true, a machine picked up and Erudi Phone hung up: they heard nothing. If it is urgent, call back once within three minutes: an iPhone that is silenced lets a second call through, unless they changed that. Otherwise, send a message.
 
 ## Before anything irreversible
 

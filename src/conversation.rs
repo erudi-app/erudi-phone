@@ -107,6 +107,15 @@ fn phantom(text: &str) -> bool {
     matches!(words_of(text).join(" ").as_str(), "thank you" | "see you later" | "oh my" | "thanks for watching")
 }
 
+/// An operator's voicemail, or a greeting: it "answers" like a person, and must not be talked to. Whole expressions
+/// only, and only as the first words of a call: later, they may come from the owner.
+fn voicemail(first: &str) -> bool {
+    let words = words_of(first).join(" ");
+    ["vers la messagerie", "vous tentez de joindre", "cherchez à joindre", "après le bip", "après le signal sonore",
+        "to voicemail", "to voice mail", "to an automated voice", "trying to reach", "after the tone", "after the beep", "at the tone"]
+        .iter().any(|known| words.contains(known))
+}
+
 /// Speech to text, and text to sound. Tests replace them.
 pub trait Tools: Send + Sync {
     /// Sound of the owner's turn, as it comes.
@@ -654,6 +663,11 @@ impl Conversation {
         self.queue(&mut self.turn.lock().unwrap(), text.into());
     }
 
+    /// Whether a machine picked up instead of the owner.
+    pub fn reached_voicemail(&self) -> bool {
+        self.log.lock().unwrap().iter().filter_map(|said| said["owner"].as_str()).take(2).any(voicemail)
+    }
+
     pub fn transcript(&self) -> Vec<Value> {
         self.keep_said();
         self.log.lock().unwrap().clone()
@@ -725,6 +739,18 @@ mod tests {
         fn told(&self, n: usize) -> Value {
             until(|| self.told.lock().unwrap().len() >= n);
             self.told.lock().unwrap()[n - 1].clone()
+        }
+    }
+
+    #[test]
+    fn a_voicemail_is_not_the_owner() {
+        // Heard on real calls, then usual greetings.
+        for machine in ["Transféré vers la messagerie.", "transférer vers la messagerie.", "La personne que vous tentez de joindre n'est pas disponible.",
+            "Your call has been forwarded to voicemail.", "The person you are trying to reach is not available. At the tone, please record your message.", "Hi, it's Sam, leave me a message after the beep!"] {
+            assert!(voicemail(machine), "{machine}");
+        }
+        for person in ["Allô ?", "Hello?", "Yes, hi.", "I can't talk, leave me a message.", "Je ne suis pas disponible, rappelle-moi.", ""] {
+            assert!(!voicemail(person), "{person}");
         }
     }
 
