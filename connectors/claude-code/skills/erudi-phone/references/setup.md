@@ -65,7 +65,7 @@ If Apple says that the account cannot be created at this time, stop: trying agai
 
 Before they sign out, have them check on the iPhone that the conversations they care about are there. Apple does not say what happens to the history shown on the Mac, so do not promise anything. Delete nothing.
 
-1. **Messages**: `open -a Messages`. If their account is there: Messages > Settings > iMessage > **Sign Out**. They sign in with the agent's address, its password and the code. macOS can refuse what you type in that window: do not insist. Then look at "Enable Messages in iCloud" in the same settings: signing in can switch it on, and their old conversations could be copied to the agent's account. Switch it off, for this Mac only.
+1. **Messages**: `open -a Messages`. If their account is there: Messages > Settings > iMessage > **Sign Out**. They sign in with the agent's address, its password and the code. macOS can refuse what you type in that window: do not insist. Then look at "Enable Messages in iCloud" in the same settings: signing in can switch it on, and their old conversations could be synced with an account they did not intend. Switch it off, and when macOS asks, choose **this Mac only**, never all devices: that would stop the sync of their iPhone.
 2. **FaceTime**, for calls: `open -a FaceTime`. The same: FaceTime > Settings > General > **Sign Out**, then the agent's account.
 3. **First contact**: from the iPhone, they send an iMessage to the agent's address. Somebody answers it in Messages on the Mac. Both bubbles must be blue. In that conversation, the Mac shows the number or address their iPhone really uses: it wins over the answer to question 3. Do this before step 4, which looks for that conversation.
 4. On the iPhone, they save the agent's address as a contact, with a name they like. For calls it matters: an iPhone can silence unknown callers.
@@ -118,7 +118,7 @@ erudi-phone send "SETUP: did this reach you? Answer with any word."
 
 Their answer comes into this conversation by itself. Close the topic: `erudi-phone close <number>`.
 
-**Voice messages.** Ask for one as well. If its text does not arrive, Apple did not transcribe it: suggest Whisper, which is free and stays on this Mac (points 5 and 6 below, `whisper_model` only, and `"language": "auto"` if they speak several languages).
+**Voice messages.** Ask for one as well. If its text does not arrive, Apple did not transcribe it: suggest Whisper, which is free and stays on this Mac (points 5 and 6 below, with Homebrew, `whisper_model` only, and `"language": "auto"` if they speak several languages). Then run `erudi-phone install`, or nothing changes.
 
 If they wanted messages only, go to step 7.
 

@@ -52,15 +52,15 @@ Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex),
 
 ## Install
 
-Paste this in Terminal, on the Mac. Claude Code opens, and does the rest with you:
+You need [Claude Code](https://code.claude.com) 2.1.275 or newer, already signed in. Paste this in Terminal, on the Mac. Claude Code opens, and does the rest with you:
 
 ```bash
-claude plugin marketplace add erudi-app/erudi-phone
-claude plugin install erudi-phone@erudi
+claude plugin marketplace add erudi-app/erudi-phone &&
+claude plugin install erudi-phone@erudi &&
 mkdir -p ~/assistant && cd ~/assistant && claude --name main "Set up Erudi Phone with me"
 ```
 
-That session is the one your iPhone talks to. It has a folder of its own because Claude Code asks for your trust each time it starts in your home folder.
+If macOS offers to install its command line tools, accept, then paste it again. That session is the one your iPhone talks to. It has a folder of its own because Claude Code asks for your trust each time it starts in your home folder.
 
 <details><summary>In Codex</summary>
 

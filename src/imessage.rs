@@ -108,7 +108,7 @@ impl Messages {
                 WHERE h.id=?1 COLLATE NOCASE AND c.guid NOT LIKE 'SMS%' AND IFNULL(c.last_addressed_handle, '') COLLATE NOCASE NOT IN ('', h.id)
                 AND (SELECT COUNT(*) FROM chat_handle_join o WHERE o.chat_id=c.ROWID)=1 ORDER BY c.ROWID DESC LIMIT 1", [owner], |r| r.get(0))
             .optional()?
-            .ok_or_else(|| anyhow!("no iMessage conversation with that owner yet: exchange one message each way first. Is it the number (with its country code) or the address shown for them in Messages on this Mac? An iPhone can write from an email address"))
+            .ok_or_else(|| anyhow!("no iMessage conversation with that owner yet: exchange one message each way first. Is it the number (with its country code) or the address shown for them in Messages on this Mac? An iPhone can write from an email address. To change it: erudi-phone install --owner <number or address>"))
     }
 
     /// The conversation: exactly one other person, and our own address in it.
