@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
-## Unreleased
+## 0.6.0 - 2026-12-31
 
 ### Added
 

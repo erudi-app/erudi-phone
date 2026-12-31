@@ -8,6 +8,7 @@ permissions:
 jobs:
   # No secret here: this job runs the code of every dependency.
   build:
+    if: vars.SIGNING_READY == 'true' # set once the signing secrets are there
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -69,6 +70,8 @@ jobs:
           xcrun notarytool submit erudi-phone-macos.zip --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee result.txt
           grep -q "status: Accepted" result.txt
           shasum -a 256 erudi-phone-macos.zip > erudi-phone-macos.zip.sha256
-      - run: gh release create "$GITHUB_REF_NAME" --draft --generate-notes --repo "$GITHUB_REPOSITORY" dist/erudi-phone-macos.zip dist/erudi-phone-macos.zip.sha256
+      - run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --generate-notes --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" dist/erudi-phone-macos.zip dist/erudi-phone-macos.zip.sha256
         env:
           GH_TOKEN: ${{ github.token }}
