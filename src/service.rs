@@ -7,7 +7,7 @@ use crate::conversation::{Conversation, FromAgent};
 use crate::prompt::Prompter;
 use crate::speaker::Player;
 use crate::tools::CallTools;
-use crate::{call, process};
+use crate::{call, check, process};
 use anyhow::{Context, Result, anyhow, bail};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,7 @@ pub enum Request {
     Call { opening: String },
     Hangup,
     Speak,
+    Check,
     Reopen { topic: i64 },
 }
 
@@ -77,6 +78,9 @@ fn place_call(core: &Arc<Core>, opening: String) -> Result<()> {
 /// Picks up when the owner calls. They chose to call, so this works even when sending is switched off.
 fn answer_calls(core: &Arc<Core>) {
     loop {
+        if config::load().is_ok_and(|c| c.answer_calls_from.is_some()) {
+            call::show_buttons();
+        }
         let owner = call::wait_for_owner(|| config::load().ok().and_then(|c| c.answer_calls_from));
         if let Err(e) = config::load().and_then(|config| converse(core, &config, config.greeting.clone().unwrap_or_default(), "owner", || call::pick_up(&owner))) {
             eprintln!("answering: {e:#}");
@@ -243,6 +247,8 @@ pub fn run() -> Result<()> {
     let c = core.clone();
     std::thread::spawn(move || answer_calls(&c));
     let c = core.clone();
+    std::thread::spawn(move || check::watch(&c));
+    let c = core.clone();
     std::thread::spawn(move || loop {
         if let Err(e) = c.remind() {
             eprintln!("reminder: {e:#}");
@@ -364,11 +370,32 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
         Ok(Request::Seen { event }) => done(core.seen(event), json!({"seen": event})),
         Ok(Request::Close { topic }) => done(core.set_topic(topic, "closed"), json!({"topic": topic, "state": "closed"})),
         Ok(Request::Reopen { topic }) => done(core.set_topic(topic, "waiting"), json!({"topic": topic, "state": "waiting"})),
+        Ok(Request::Check) => match config::load() {
+            Ok(config) => json!({"checks": check::all(core, &config)}),
+            Err(e) => json!({"error": format!("{e:#}"), "code": 1}),
+        },
         Ok(Request::Status) => core.status().unwrap_or_else(|e| json!({"error": format!("{e:#}"), "code": 1})),
     };
     say(&reply);
     let _ = stream.shutdown(Shutdown::Both); // other threads may still hold a copy
     Ok(())
+}
+
+/// Everything that messages and calls need, for a person or as JSON.
+pub fn check(as_json: bool) -> Result<i32> {
+    let mut out = Vec::new();
+    let asked = ask_at(&config::socket_path(), &Request::Check, &mut out);
+    let answer: Value = serde_json::from_slice(&out).unwrap_or_default();
+    if let Some(why) = asked.err().map(|e| format!("{e:#}")).or(answer["error"].as_str().map(String::from)) {
+        let log = std::fs::read_to_string(config::state_dir().join("service.log")).unwrap_or_default();
+        let answer = json!({"checks": [{"name": "service", "ok": false, "problem": why, "last_log_line": log.lines().last(),
+            "fix": "run: erudi-phone install. If it does not start, the last line of the log says why"}]});
+        if as_json { println!("{answer}") } else { crate::check::show(&answer); println!("          log: {}", log.lines().last().unwrap_or("empty")) }
+        return Ok(1);
+    }
+    let fine = answer["checks"].as_array().is_some_and(|c| c.iter().all(|c| c["ok"] == true));
+    if as_json { println!("{answer}") } else { crate::check::show(&answer); }
+    Ok(if fine { 0 } else { 1 })
 }
 
 /// Client side: prints every line of the answer and returns the exit code.

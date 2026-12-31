@@ -113,10 +113,57 @@ fn walk(apps: &[&str], visit: &mut impl FnMut(usize, &Element) -> bool) {
     }
 }
 
-fn trusted() -> bool {
-    let ask = CFString::from("AXTrustedCheckOptionPrompt" as &str);
-    let options = CFDictionary::from_CFType_pairs(&[(ask.as_CFType(), CFBoolean::true_value().as_CFType())]);
+/// `ask`: macOS shows its own window when the permission is missing.
+pub fn trusted(ask: bool) -> bool {
+    let key = CFString::from("AXTrustedCheckOptionPrompt" as &str);
+    let options = CFDictionary::from_CFType_pairs(&[(key.as_CFType(), CFBoolean::from(ask).as_CFType())]);
     unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
+}
+
+/// The banner of a call is drawn like an iPhone app, and such apps show their buttons to other programs only when a setting of macOS is on.
+/// A restart of the Mac can switch it off: seen on 30 December 2026, when calls stopped working until then.
+/// Returns whether it is on, and whether it had to be switched on.
+pub fn show_buttons() -> (bool, bool) {
+    let library = unsafe { libc::dlopen(c"/usr/lib/libAccessibility.dylib".as_ptr(), libc::RTLD_LAZY) };
+    if library.is_null() {
+        return (false, false);
+    }
+    let (get, set) = unsafe { (libc::dlsym(library, c"_AXSApplicationAccessibilityEnabled".as_ptr()), libc::dlsym(library, c"_AXSApplicationAccessibilitySetEnabled".as_ptr())) };
+    if get.is_null() || set.is_null() {
+        return (false, false);
+    }
+    let get: extern "C" fn() -> libc::c_int = unsafe { std::mem::transmute(get) };
+    let set: extern "C" fn(libc::c_int) = unsafe { std::mem::transmute(set) };
+    if get() != 0 {
+        return (true, false);
+    }
+    set(1);
+    let on = get() != 0;
+    eprintln!("the buttons of calls were hidden, setting switched on: {on}");
+    (on, on)
+}
+
+#[link(name = "AVFoundation", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "objc")]
+unsafe extern "C" {
+    fn objc_getClass(name: *const libc::c_char) -> *mut libc::c_void;
+    fn sel_registerName(name: *const libc::c_char) -> *mut libc::c_void;
+    fn objc_msgSend();
+}
+
+/// Whether macOS lets this program listen. It asks at the first call.
+pub fn may_listen() -> bool {
+    let send: extern "C" fn(*mut libc::c_void, *mut libc::c_void, CFTypeRef) -> isize = unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
+    let audio = CFString::new("soun");
+    let status = send(unsafe { objc_getClass(c"AVCaptureDevice".as_ptr()) }, unsafe { sel_registerName(c"authorizationStatusForMediaType:".as_ptr()) }, audio.as_CFTypeRef());
+    status == 3
+}
+
+/// Both ends of the line, as calls need them.
+pub fn devices() -> Result<()> {
+    check_rate(FROM_CALL, device(FROM_CALL, true)?.default_input_config()?.sample_rate())?;
+    check_rate(TO_CALL, device(TO_CALL, false)?.default_output_config()?.sample_rate())
 }
 
 fn device(name: &str, input: bool) -> Result<cpal::Device> {
@@ -313,7 +360,8 @@ fn check_rate(name: &str, rate: u32) -> Result<()> {
 
 /// Rings the owner. Returns once they have answered, or says why not.
 pub fn ring(owner: &str) -> Result<()> {
-    if !trusted() {
+    show_buttons();
+    if !trusted(true) {
         bail!("Erudi Phone is not allowed to press the call button (System Settings > Privacy & Security > Accessibility)");
     }
     if state() != State::Idle {
@@ -321,6 +369,17 @@ pub fn ring(owner: &str) -> Result<()> {
     }
     process::run(Command::new("/usr/bin/open").args(["-g", &format!("facetime-audio://{owner}")]), Duration::from_secs(10))?;
     if wait_for(&[State::Asking], 20).is_none() {
+        // The layout of the banner changes with macOS: what there was helps to repair it.
+        let mut seen = Vec::new();
+        walk(&["NotificationCenter"], &mut |_, e| {
+            seen.push(plain(&e.describe()));
+            true
+        });
+        let banner = seen.iter().any(|t| t.contains("FACETIME_NOTIFICATION"));
+        eprintln!("no call button, banner {banner}, {} elements", seen.len());
+        if banner {
+            bail!("macOS shows the call but hides its buttons: restart the Mac, then run erudi-phone check");
+        }
         bail!("macOS did not offer the call");
     }
     if !find(State::Asking).is_some_and(|b| press(&b, &CALL)) {

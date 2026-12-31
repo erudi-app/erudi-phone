@@ -1,4 +1,5 @@
 mod call;
+mod check;
 mod codex;
 mod config;
 mod conversation;
@@ -42,6 +43,12 @@ enum Cmd {
     },
     /// Open topics, unseen events and last message
     Status,
+    /// Is everything there for messages and calls? Repairs what it can, and says what to do about the rest
+    Check {
+        /// For a program
+        #[arg(long)]
+        json: bool,
+    },
     /// Mark a topic as settled
     Close { topic: i64 },
     /// Put a topic back to waiting
@@ -110,6 +117,7 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
             }
             service::ask(&Request::Send { text, topic, reply: !no_reply })
         }
+        Cmd::Check { json } => service::check(json),
         Cmd::Status => service::ask(&Request::Status),
         Cmd::Close { topic } => service::ask(&Request::Close { topic }),
         Cmd::Reopen { topic } => service::ask(&Request::Reopen { topic }),

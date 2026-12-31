@@ -35,9 +35,13 @@ enum For {
 /// Follows the session and the call. No network, no process: everything can be tested.
 struct Link {
     thread: String,
-    /// The effort chosen by the owner of the session, given back after a call.
+    /// The effort chosen by the owner of the session, given back after a call. It outlives a reconnection.
     effort: Option<String>,
     turn: Option<String>,
+    /// The last turn known to be over: an answer that comes late must not bring it back.
+    over: Option<String>,
+    /// Words added to a running turn: what it writes is for them only once it has read them.
+    joining: Option<u64>,
     /// Which words that turn answers.
     answering: Option<u64>,
     /// Words that wait for the running turn to stop.
@@ -50,7 +54,7 @@ struct Link {
 
 impl Link {
     fn new(thread: String, effort: Option<String>, turn: Option<String>) -> Self {
-        Self { thread, effort, turn, answering: None, next: None, again: VecDeque::new(), in_call: false, lowered: false }
+        Self { thread, effort, turn, over: None, joining: None, answering: None, next: None, again: VecDeque::new(), in_call: false, lowered: false }
     }
 
     fn input(text: &str) -> Value {
@@ -63,17 +67,18 @@ impl Link {
         Act::Ask(For::Words(answer, text.clone()), "turn/start", json!({"threadId": self.thread, "input": Self::input(&text), "effort": "low"}))
     }
 
+    /// The effort lasts until another one is asked for.
+    fn restore(&mut self) -> Option<Act> {
+        let effort = self.effort.clone().unwrap_or_else(|| "medium".into());
+        std::mem::take(&mut self.lowered).then(|| Act::Ask(For::Nothing, "thread/settings/update", json!({"threadId": self.thread, "effort": effort})))
+    }
+
     fn event(&mut self, id: i64, text: String) -> Act {
         let input = Self::input(&text);
         if let Some(turn) = &self.turn {
             return Act::Ask(For::Event(id, text), "turn/steer", json!({"threadId": self.thread, "expectedTurnId": turn, "input": input}));
         }
-        let mut params = json!({"threadId": self.thread, "input": input});
-        // An effort lasts until another one is asked for.
-        if !self.in_call && std::mem::take(&mut self.lowered) {
-            params["effort"] = self.effort.clone().into();
-        }
-        Act::Ask(For::Event(id, text), "turn/start", params)
+        Act::Ask(For::Event(id, text), "turn/start", json!({"threadId": self.thread, "input": input}))
     }
 
     /// A line of `erudi-phone listen`.
@@ -98,16 +103,15 @@ impl Link {
                 let text = self.next.take().map_or(prompt.clone(), |(_, before)| format!("{before}\n\n{prompt}"));
                 let Some(turn) = self.turn.clone() else { return vec![self.words(answer, text)] };
                 if line["interrupt"] == false {
-                    self.answering = Some(answer);
                     return vec![Act::Ask(For::Words(answer, text.clone()), "turn/steer", json!({"threadId": self.thread, "expectedTurnId": turn, "input": Self::input(&text)}))];
                 }
-                self.answering = None;
+                (self.answering, self.joining) = (None, None);
                 self.next = Some((answer, text));
                 vec![Act::Ask(For::Nothing, "turn/interrupt", json!({"threadId": self.thread, "turnId": turn}))]
             }
             Some("ended") => {
-                (self.in_call, self.answering, self.next) = (false, None, None);
-                vec![Act::CloseVoice]
+                (self.in_call, self.answering, self.joining, self.next) = (false, None, None, None);
+                std::iter::once(Act::CloseVoice).chain(self.restore()).collect()
             }
             _ => vec![],
         }
@@ -126,12 +130,23 @@ impl Link {
                 self.turn = turn.map(String::from);
                 vec![]
             }
+            // Changed on screen by the owner.
+            (Some("thread/settings/updated"), _) => {
+                if let Some(effort) = params["threadSettings"]["effort"].as_str().filter(|_| !self.in_call && !self.lowered) {
+                    self.effort = Some(effort.into());
+                }
+                vec![]
+            }
+            (Some("item/started"), _) if mine && params["item"]["type"] == "userMessage" && self.joining.is_some() => {
+                self.answering = self.joining.take();
+                vec![]
+            }
             (Some("item/agentMessage/delta"), Some(answer)) if mine => vec![Act::Say(json!({"answer": answer, "text": params["delta"]}))],
             // A message is complete, or a tool starts: what is written so far can be said.
             (Some("item/completed"), Some(answer)) if mine && params["item"]["type"] == "agentMessage" => vec![Act::Say(json!({"answer": answer}))],
             (Some("turn/completed"), answering) if mine => {
-                self.turn = None;
-                self.answering = None;
+                self.over = self.turn.take();
+                (self.answering, self.joining) = (None, None);
                 let mut acts: Vec<Act> = answering.map(|answer| Act::Say(json!({"answer": answer, "done": true}))).into_iter().collect();
                 if let Some((answer, text)) = self.next.take() {
                     acts.push(self.words(answer, text));
@@ -147,19 +162,28 @@ impl Link {
     /// The session has answered one of our requests.
     fn answered(&mut self, about: For, reply: &Value) -> Vec<Act> {
         if reply["error"].is_null() {
+            let joined = reply["result"]["turnId"].is_string();
             let turn = reply["result"]["turn"]["id"].as_str().or(reply["result"]["turnId"].as_str()).map(String::from);
+            let late = turn.is_some() && turn == self.over;
             return match about {
                 For::Event(id, _) => {
-                    self.turn = turn.or(self.turn.take());
+                    if !late {
+                        self.turn = turn.or(self.turn.take());
+                    }
                     vec![Act::Seen(id)]
                 }
+                // It ended with them unread, or read: either way nothing more will be written.
+                For::Words(answer, _) if late => vec![Act::Say(json!({"answer": answer, "done": true}))],
                 For::Words(answer, _) => {
                     self.turn = turn.or(self.turn.take());
-                    self.answering = Some(answer);
+                    if joined { self.joining = Some(answer) } else { self.answering = Some(answer) }
                     vec![]
                 }
                 For::Nothing => vec![],
             };
+        }
+        if reply["error"]["message"].as_str().is_some_and(|m| m.to_lowercase().contains("no active turn")) {
+            self.over = self.turn.take();
         }
         match about {
             // The turn ended in between, or another one began.
@@ -276,9 +300,9 @@ impl Drop for Helper {
 
 /// Runs until interrupted. Waits for the session, and finds it again when it comes back.
 pub fn connect(session: &str) -> Result<i32> {
-    let mut said = String::new();
+    let (mut said, mut before) = (String::new(), None);
     loop {
-        if let Err(e) = follow(session, &mut said) {
+        if let Err(e) = follow(session, &mut said, &mut before) {
             tell(&mut said, format!("{e:#}; waiting"));
         }
         std::thread::sleep(RETRY);
@@ -293,13 +317,20 @@ fn tell(said: &mut String, what: String) {
     }
 }
 
-fn follow(session: &str, said: &mut String) -> Result<()> {
+/// `before`: a session whose effort was lowered for a call when the connection was lost, and its own effort.
+fn follow(session: &str, said: &mut String, before: &mut Option<(String, Option<String>)>) -> Result<()> {
     let mut server = Server::connect()?;
     let thread = server.find(session)?;
     // Rejoins the session where it runs: it stays open on screen, and its rules and permissions stay the same.
-    let state = server.ask("thread/resume", json!({"threadId": thread, "excludeTurns": true}))?;
-    let running = state["thread"]["turns"].as_array().into_iter().flatten().find(|t| t["status"] == "inProgress").and_then(|t| t["id"].as_str());
+    let state = server.ask("thread/resume", json!({"threadId": thread, "excludeTurns": true, "initialTurnsPage": {"limit": 1, "sortDirection": "desc"}}))?;
+    let running = state["initialTurnsPage"]["data"].as_array().into_iter().flatten().find(|t| t["status"] == "inProgress").and_then(|t| t["id"].as_str());
     let mut link = Link::new(thread, state["reasoningEffort"].as_str().map(String::from), running.map(String::from));
+    if let Some((_, effort)) = before.take().filter(|(t, _)| *t == link.thread) {
+        (link.effort, link.lowered) = (effort, true);
+        if let Some(Act::Ask(_, method, params)) = link.restore() {
+            server.ask(method, params)?;
+        }
+    }
     server.socket.get_ref().set_read_timeout(Some(Duration::from_millis(10)))?;
 
     let mut listener = Helper::start("listen")?;
@@ -310,11 +341,13 @@ fn follow(session: &str, said: &mut String) -> Result<()> {
     let mut tried = Instant::now();
     tell(said, format!("connected to the Codex session \"{session}\""));
     loop {
+        *before = link.lowered.then(|| (link.thread.clone(), link.effort.clone()));
         let mut acts = Vec::new();
         match rx.try_recv() {
             Ok(line) => {
                 let line: Value = serde_json::from_str(&line).unwrap_or_default();
-                if let Some(why) = line["error"].as_str() {
+                // A voice message that could not be read has an error too: that one is an event like any other.
+                if let Some(why) = line["error"].as_str().filter(|_| line["event"].is_null() && line["call"].is_null()) {
                     bail!("{why}");
                 }
                 acts.extend(link.phone_says(&line));
@@ -341,7 +374,7 @@ fn follow(session: &str, said: &mut String) -> Result<()> {
                 None => acts.extend(link.codex_says(&message)),
             }
         }
-        if tried.elapsed() > Duration::from_millis(500) && server.waiting.is_empty() {
+        if tried.elapsed() > if link.in_call { Duration::from_millis(500) } else { RETRY } && server.waiting.is_empty() {
             tried = Instant::now();
             acts.extend(link.retry());
         }
@@ -354,11 +387,16 @@ fn follow(session: &str, said: &mut String) -> Result<()> {
                 Act::OpenVoice => voice = Some(Helper::start("speak")?),
                 Act::CloseVoice => voice = None,
                 Act::Say(value) => {
-                    if let Some(input) = voice.as_mut().and_then(|v| v.0.stdin.as_mut()) {
-                        writeln!(input, "{value}")?;
+                    if let Some(input) = voice.as_mut().and_then(|v| v.0.stdin.as_mut())
+                        && writeln!(input, "{value}").is_err()
+                    {
+                        voice = Some(Helper::start("speak")?);
                     }
                 }
-                Act::Seen(id) => drop(Command::new(std::env::current_exe()?).args(["seen", &id.to_string()]).stdout(Stdio::null()).status()?),
+                Act::Seen(id) => {
+                    let mut seen = Command::new(std::env::current_exe()?).args(["seen", &id.to_string()]).stdout(Stdio::null()).spawn()?;
+                    std::thread::spawn(move || seen.wait()); // the call goes on meanwhile
+                }
             }
         }
     }
@@ -400,7 +438,7 @@ mod tests {
         assert!(codex(&mut l, "item/agentMessage/delta", json!({"turnId": "Z", "delta": "?"})).is_empty());
         assert!(l.codex_says(&json!({"method": "item/agentMessage/delta", "params": {"threadId": "other", "turnId": "A", "delta": "?"}})).is_empty());
         assert_eq!(codex(&mut l, "turn/completed", json!({"turn": {"id": "A"}})), [Act::Say(json!({"answer": 1, "done": true}))]);
-        assert_eq!(l.phone_says(&json!({"call": "ended"})), [Act::CloseVoice]);
+        assert_eq!(l.phone_says(&json!({"call": "ended"}))[0], Act::CloseVoice);
     }
 
     #[test]
@@ -418,10 +456,33 @@ mod tests {
     }
 
     #[test]
-    fn overheard_words_join_the_work() {
+    fn overheard_words_join_the_work_and_are_answered_once_read() {
         let mut l = link();
         codex(&mut l, "turn/started", json!({"turn": {"id": "W"}}));
-        assert_eq!(asked(&said(&mut l, 4, false)), [("turn/steer", "P4".into())]);
+        let acts = said(&mut l, 4, false);
+        assert_eq!(asked(&acts), [("turn/steer", "P4".into())]);
+        let Some(Act::Ask(about, ..)) = acts.into_iter().next() else { panic!() };
+        l.answered(about, &json!({"result": {"turnId": "W"}}));
+        assert!(codex(&mut l, "item/agentMessage/delta", json!({"turnId": "W", "delta": "about the work"})).is_empty());
+        codex(&mut l, "item/started", json!({"turnId": "W", "item": {"type": "userMessage"}}));
+        assert_eq!(codex(&mut l, "item/agentMessage/delta", json!({"turnId": "W", "delta": "[wait]"})), [Act::Say(json!({"answer": 4, "text": "[wait]"}))]);
+    }
+
+    #[test]
+    fn a_late_answer_does_not_bring_a_finished_turn_back() {
+        let mut l = link();
+        codex(&mut l, "turn/started", json!({"turn": {"id": "W"}}));
+        codex(&mut l, "turn/completed", json!({"turn": {"id": "W"}}));
+        assert_eq!(l.answered(For::Event(7, "E".into()), &json!({"result": {"turnId": "W"}})), [Act::Seen(7)]);
+        assert_eq!(asked(&said(&mut l, 1, true)), [("turn/start", "P1".into())]);
+    }
+
+    #[test]
+    fn a_turn_that_is_no_more_does_not_block_everything() {
+        let mut l = Link::new("T".into(), None, Some("gone".into()));
+        said(&mut l, 1, true);
+        l.answered(For::Nothing, &json!({"error": {"message": "no active turn to interrupt"}}));
+        assert_eq!(asked(&l.retry()), [("turn/start", "P1".into())]);
     }
 
     #[test]
@@ -432,22 +493,27 @@ mod tests {
         assert_eq!(asked(&acts), [("turn/steer", "E".into())]);
         // The turn ended just before: refused.
         assert!(l.answered(For::Event(7, "E".into()), &json!({"error": {"message": "no active turn"}})).is_empty());
-        let acts = codex(&mut l, "turn/completed", json!({"turn": {"id": "W"}}));
+        assert!(codex(&mut l, "turn/completed", json!({"turn": {"id": "W"}})).is_empty());
+        let acts = l.retry();
         assert_eq!(asked(&acts), [("turn/start", "E".into())]);
         assert_eq!(accept(&mut l, acts, "X"), [Act::Seen(7)]);
     }
 
     #[test]
-    fn the_effort_is_given_back_after_a_call() {
+    fn the_effort_is_given_back_as_soon_as_the_call_ends() {
+        for (own, back) in [(Some("high"), "high"), (None, "medium")] {
+            let mut l = Link::new("T".into(), own.map(String::from), None);
+            l.phone_says(&json!({"call": "started"}));
+            let acts = said(&mut l, 1, true);
+            let Act::Ask(_, _, params) = &acts[0] else { panic!() };
+            assert_eq!(params["effort"], "low");
+            codex(&mut l, "thread/settings/updated", json!({"threadSettings": {"effort": "low"}}));
+            accept(&mut l, acts, "A"); // still running: the agent hangs up from there
+            assert_eq!(l.phone_says(&json!({"call": "ended"})), [Act::CloseVoice, Act::Ask(For::Nothing, "thread/settings/update", json!({"threadId": "T", "effort": back}))]);
+        }
         let mut l = link();
-        l.phone_says(&json!({"call": "started"}));
-        let effort = |acts: &[Act]| match &acts[0] { Act::Ask(_, _, p) => p["effort"].clone(), _ => panic!() };
-        let acts = said(&mut l, 1, true);
-        assert_eq!(effort(&acts), "low");
-        accept(&mut l, acts, "A");
-        codex(&mut l, "turn/completed", json!({"turn": {"id": "A"}}));
-        l.phone_says(&json!({"call": "ended"}));
-        assert_eq!(effort(&l.phone_says(&json!({"event": 8, "prompt": "call_ended"}))), "high");
-        assert_eq!(effort(&l.phone_says(&json!({"event": 9, "prompt": "later"}))), Value::Null);
+        codex(&mut l, "thread/settings/updated", json!({"threadSettings": {"effort": "xhigh"}}));
+        assert_eq!(l.effort.as_deref(), Some("xhigh"), "changed on screen");
+        assert_eq!(l.phone_says(&json!({"call": "ended"})), [Act::CloseVoice], "nothing to give back");
     }
 }
