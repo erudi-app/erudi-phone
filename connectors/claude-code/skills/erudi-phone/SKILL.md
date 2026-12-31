@@ -48,6 +48,14 @@ erudi-phone hangup
 - `needs_attention` tells about a problem and its `fix`. Do what you can, and give the user the steps for the rest.
 - `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed. If `voicemail` is true, a machine picked up: your message was not delivered. If it is urgent, you may call back once, right away: Do Not Disturb can let a second call within three minutes through. Otherwise, or if that fails, send a message. `still_connected` means that the call could not be hung up: ask the user to look at the Mac.
 
+## Updates
+
+Erudi Phone updates itself. None of these is worth a message or a call, and **run nothing when they arrive**: a permission prompt would block this session, and their messages with it, while the user is away. Wait until they are at their computer.
+
+- `updated`: in Claude Code, offer to run `claude plugin marketplace update erudi && claude plugin update erudi-phone@erudi`, then they type `/reload-plugins`. If auto-update is on for this marketplace, only the second part is needed. In Codex, there is nothing to do.
+- `update_undone`: the new version did not stay up, and the one before is back. Nothing to repair: offer to report it, with the end of the log and no personal data.
+- `update_available`: it could not be installed by itself. `why_not_done` says what to do.
+
 ## Before anything irreversible
 
 A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" is not enough, and transcripts can be wrong. Have them name the action in full words. An answer by phone does not replace a permission prompt.

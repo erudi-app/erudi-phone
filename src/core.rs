@@ -184,7 +184,8 @@ impl Core {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn sending(&self) -> MutexGuard<'_, ()> {
+    /// Held while a message leaves.
+    pub fn sending(&self) -> MutexGuard<'_, ()> {
         self.sending.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -442,6 +443,12 @@ impl Core {
         Ok(self.db().query_row("SELECT guid FROM voices WHERE state='waiting' AND next_try<=? ORDER BY next_try, since, rowid LIMIT 1", [self.host.now()], |r| r.get(0)).optional()?)
     }
 
+    /// Whether the last voice message with a sound could not be turned into text. After a day, it is not worth a notice any more.
+    pub fn voice_failed(&self) -> Result<bool> {
+        let last: Option<String> = self.db().query_row("SELECT state FROM voices WHERE state NOT IN ('waiting', 'missing') AND since>? ORDER BY since DESC, rowid DESC LIMIT 1", [self.host.now() - 86_400.0], |r| r.get(0)).optional()?;
+        Ok(last.as_deref() == Some("failed"))
+    }
+
     /// Apple's transcript and the audio file, when they have arrived, and how long ago the message did.
     pub fn voice(&self, guid: &str) -> Result<(Option<String>, Option<PathBuf>, f64)> {
         let voice = self.phone.voice(guid)?;
@@ -472,7 +479,7 @@ impl Core {
         let now = self.host.now();
         let since: f64 = self.db().query_row("SELECT since FROM voices WHERE guid=?", [guid], |r| r.get(0))?;
         if now - since > VOICE_FILE {
-            return self.finish_voice(guid, "failed", "transcript_failed", json!({"transcript": "failed", "error": "the audio never arrived on this Mac"}));
+            return self.finish_voice(guid, "missing", "transcript_failed", json!({"transcript": "failed", "error": "the audio never arrived on this Mac"}));
         }
         self.db().execute("UPDATE voices SET next_try=? WHERE guid=?", params![now + 20.0, guid])?;
         Ok(())
@@ -732,7 +739,7 @@ impl Core {
             "may_send": may_send,
             "waiting": list("waiting")?,
             "answered": list("answered")?,
-            "in_call": self.call().is_some(),
+            "in_call": self.calling.load(Ordering::SeqCst), // from the preparation to the end
             "unseen_events": unseen(&db)?.len(),
             "voices_to_transcribe": db.query_row("SELECT count(*) FROM voices WHERE state='waiting'", [], |r| r.get::<_, i64>(0))?,
             "last_send": last.map(|s| json!({"text": s.text, "state": s.state, "error": s.error, "sent_at": iso(s.at)})),

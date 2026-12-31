@@ -216,6 +216,7 @@ fn database() -> PathBuf {
 
 /// Runs forever, under launchd.
 pub fn run() -> Result<()> {
+    crate::update::begin()?;
     let mut config = config::load()?;
     let dir = config::state_dir();
     std::fs::create_dir_all(&dir)?;
@@ -252,6 +253,8 @@ pub fn run() -> Result<()> {
     std::thread::spawn(move || answer_calls(&c));
     let c = core.clone();
     std::thread::spawn(move || check::watch(&c));
+    let c = core.clone();
+    std::thread::spawn(move || crate::update::watch(&c));
     let c = core.clone();
     std::thread::spawn(move || loop {
         if let Err(e) = c.remind() {
@@ -383,6 +386,11 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
     say(&reply);
     let _ = stream.shutdown(Shutdown::Both); // other threads may still hold a copy
     Ok(())
+}
+
+pub fn in_call() -> bool {
+    let mut out = Vec::new();
+    ask_at(&config::socket_path(), &Request::Status, &mut out).is_ok() && serde_json::from_slice::<Value>(&out).is_ok_and(|s| s["in_call"] == true)
 }
 
 /// After a restart of the service, a connector takes ten seconds to come back: that is not a problem to report.

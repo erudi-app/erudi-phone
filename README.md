@@ -88,6 +88,10 @@ It does most of the work, and tells you exactly what to click for the rest: pass
 
 Your agent can only reach you while its Mac is awake. Plugged in, lid open, no automatic lock is ideal. Would you rather close your MacBook? [awake](https://github.com/rayanhanader/awake) keeps it working: `awake on` when you leave, `awake off` when you are back.
 
+### Updates
+
+Nothing to do. Once a day, Erudi Phone looks for a new version, checks that Erudi signed it, and installs it, never during a call. If the new one does not stay up, the one before comes back. Claude Code does the same for the plugin once you allow it: `/plugin`, **Marketplaces**, `erudi`, enable auto-update. To update the program now: `erudi-phone update`. To decide yourself: [`automatic_updates`](docs/configuration.md#updates).
+
 ## Use it
 
 Ask your agent, in your own words: *"Message me if you need a decision"*, *"Call me when the tests are done"*. Or from a terminal:

@@ -116,7 +116,7 @@ async function listen($: EngineInterface): Promise<void> {
       if (line.startsWith('{"event"')) {
         const { event: id, prompt: text } = JSON.parse(line)
         if (text === undefined) {
-          $.ui.toast('Erudi Phone: the program is older than its plugin. Update it with scripts/install.sh')
+          $.ui.toast('Erudi Phone: the program is older than its plugin. Run erudi-phone update')
           continue
         }
         void deliver($, { id, text })

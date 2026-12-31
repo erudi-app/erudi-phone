@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -304,6 +305,12 @@ pub fn connect(session: &str) -> Result<i32> {
     loop {
         if let Err(e) = follow(session, &mut said, &mut before) {
             tell(&mut said, format!("{e:#}; waiting"));
+        }
+        // The service restarts with a new version, and this connection ends with the old one: follow it. Not in the middle of a call.
+        if before.is_none() && crate::update::replaced() {
+            eprintln!("Erudi Phone was updated: starting again");
+            let error = Command::new(std::env::current_exe()?).args(["connect", "codex", "--session", session]).exec();
+            eprintln!("could not start again: {error}");
         }
         std::thread::sleep(RETRY);
     }

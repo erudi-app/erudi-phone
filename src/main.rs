@@ -14,6 +14,7 @@ mod recognizer;
 mod service;
 mod speaker;
 mod tools;
+mod update;
 mod voice;
 
 use clap::{Parser, Subcommand};
@@ -66,6 +67,8 @@ enum Cmd {
         #[arg(long, conflicts_with = "owner")]
         chat_id: Option<i64>,
     },
+    /// Install the latest version now. The service also does it by itself, once a day
+    Update,
     /// Remove the background service, keep the history
     Uninstall,
     /// Phone the owner. The agent's words are spoken, the owner's come back as events
@@ -124,6 +127,7 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
         Cmd::Listen => service::ask(&Request::Listen),
         Cmd::Seen { event } => service::ask(&Request::Seen { event }),
         Cmd::Install { owner, chat_id } => show(service::install(owner, chat_id)?),
+        Cmd::Update => show(update::now()?),
         Cmd::Uninstall => show(service::uninstall()?),
         Cmd::Call { mut opening } => {
             if opening == "-" {

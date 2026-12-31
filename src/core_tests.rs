@@ -544,6 +544,44 @@ fn a_voice_message_that_cannot_be_transcribed_is_given_up_after_three_tries() {
 }
 
 #[test]
+fn a_failed_voice_message_is_remembered_until_one_works() {
+    let (world, core) = start();
+    assert!(!core.voice_failed().unwrap());
+    for (works, failed) in [(false, true), (true, false)] {
+        world.pass(1.0);
+        let guid = world.receive("", |m| m.voice = true);
+        core.ingest().unwrap();
+        if works {
+            core.transcribed(&guid, "Yes", "whisper").unwrap();
+        } else {
+            (0..3).for_each(|_| core.transcription_failed(&guid, "broken").unwrap());
+        }
+        assert_eq!(core.voice_failed().unwrap(), failed);
+    }
+}
+
+#[test]
+fn a_failed_voice_message_does_not_ring_for_ever() {
+    let (world, core) = start();
+    let voice = || {
+        world.pass(1.0);
+        let guid = world.receive("", |m| m.voice = true);
+        core.ingest().unwrap();
+        guid
+    };
+    let lost = voice();
+    world.pass(VOICE_FILE + 1.0);
+    core.voice_missing(&lost).unwrap();
+    assert!(!core.voice_failed().unwrap(), "no sound ever came: Whisper could not have helped");
+    let guid = voice();
+    (0..3).for_each(|_| core.transcription_failed(&guid, "broken").unwrap());
+    voice();
+    assert!(core.voice_failed().unwrap(), "the next one is not read yet: it says nothing");
+    world.pass(86_401.0);
+    assert!(!core.voice_failed().unwrap(), "a day later, it is an old story");
+}
+
+#[test]
 fn a_voice_message_without_audio_does_not_hold_up_the_next_one() {
     let (world, core) = start();
     let stuck = world.receive("", |m| m.voice = true);

@@ -1,36 +1,84 @@
 #!/bin/bash
-# Builds Erudi Phone and puts it in place. Run it again to update.
-# Usage: scripts/install.sh [phone number or Apple Account address of the owner]
+# Puts Erudi Phone in place. Run it again to update.
+#   curl -fsSL https://raw.githubusercontent.com/erudi-app/erudi-phone/main/scripts/install.sh | bash -s -- "+15551234567"
+#   scripts/install.sh --build [owner]     builds it from this copy of the code instead (needs Rust)
+#   --files-only                           replaces the files, and leaves the service alone (used by automatic updates)
+# The owner is the number or address that their iPhone sends iMessages from. Not needed to update.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-[ "$(uname)" = Darwin ] || { echo "Erudi Phone needs macOS."; exit 1; }
-[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || { echo "Erudi Phone needs macOS 14 or newer."; exit 1; }
-command -v cargo >/dev/null || { echo "Rust is missing: see https://rustup.rs, then run this again."; exit 1; }
 
-cargo build --release
-place="$HOME/.local/opt/erudi-phone"
-mkdir -p "$place" "$HOME/.local/bin"
-cp target/release/erudi-phone "$place/erudi-phone.new"
-scripts/sign.sh "$place/erudi-phone.new"          # macOS keeps the permissions from one version to the next
-mv "$place/erudi-phone.new" "$place/erudi-phone"
-ln -sf "$place/erudi-phone" "$HOME/.local/bin/erudi-phone"
+main() {
+  local build="" files="" found owner="" place="$HOME/.local/opt/erudi-phone" new changed=""
+  local ours='identifier "app.erudi.phone" and anchor apple generic and certificate leaf[subject.OU] = "FAF8JCAT86"'
+  local from="${ERUDI_PHONE_RELEASE:-https://github.com/erudi-app/erudi-phone/releases/latest/download}"
+  for word in "$@"; do
+    case "$word" in --build) build=yes;; --files-only) files=yes;; -*) stop "Unknown option: $word";; *) owner="$word";; esac
+  done
+  [ "$(uname)" = Darwin ] || stop "Erudi Phone needs macOS."
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || stop "Erudi Phone needs macOS 14 or newer."
+  mkdir -p "$place" "$HOME/.local/bin"
+  new="$place/erudi-phone.new"
 
-if [ $# -gt 0 ]; then
-  "$place/erudi-phone" install --owner "$1"
-elif [ -f "$HOME/.config/erudi-phone/config.json" ]; then
-  "$place/erudi-phone" install
-else
-  echo "Now run: erudi-phone install --owner <your phone number, with its country code>"
-fi
-if ! command -v erudi-phone >/dev/null; then
-  echo; echo "Add Erudi Phone to your PATH, then open a new terminal and restart Claude Code:"
-  echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
-fi
-cat <<TXT
+  if [ -n "$build" ]; then
+    cd "$(dirname "${BASH_SOURCE[0]:-/nowhere/x}")/.." 2>/dev/null && [ -f Cargo.toml ] || stop "--build works from a copy of the repository."
+    command -v cargo >/dev/null || stop "Rust is missing: see https://rustup.rs, then run this again."
+    cargo build --release
+    cp target/release/erudi-phone "$new"
+    scripts/sign.sh "$new"          # macOS keeps the permissions from one build to the next
+  else
+    folder=$(mktemp -d); trap 'rm -rf "$folder"' EXIT
+    echo "Downloading Erudi Phone..."
+    curl -fsSL "$from/erudi-phone-macos.zip" -o "$folder/erudi-phone-macos.zip" || stop "The download failed. Nothing was changed. Try again later, or build it: git clone https://github.com/erudi-app/erudi-phone && cd erudi-phone && scripts/install.sh --build"
+    curl -fsSL "$from/erudi-phone-macos.zip.sha256" -o "$folder/sum" || stop "The download failed. Nothing was changed."
+    (cd "$folder" && shasum -a 256 -c sum >/dev/null 2>&1) || stop "The download is damaged. Nothing was changed."
+    unzip -qo "$folder/erudi-phone-macos.zip" -d "$folder"
+    codesign --verify --strict -R="$ours" "$folder/erudi-phone" 2>/dev/null || stop "This program was not signed by Erudi. Nothing was changed."
+    cp "$folder/erudi-phone" "$new"
+    # Before anything changes: does it run on this Mac, and is it the version we expect?
+    found="$(version "$new")"
+    [ -n "$found" ] && [ "$found" = "${ERUDI_PHONE_VERSION:-$found}" ] || { rm -f "$new"; stop "The new program does not run on this Mac. Nothing was changed."; }
+    cp "$folder/LICENSE" "$folder/THIRD-PARTY-LICENCES.txt" "$place/"
+  fi
+
+  # macOS ties its permissions to who signed the program.
+  if [ -f "$place/erudi-phone" ] && [ "$(signer "$place/erudi-phone")" != "$(signer "$new")" ]; then changed=yes; fi
+  # The version before is kept to go back to. Installing the same one twice must not lose it.
+  if [ -f "$place/erudi-phone" ] && [ "$(version "$place/erudi-phone")" != "$(version "$new")" ]; then
+    cp -p "$place/erudi-phone" "$place/erudi-phone.previous"
+  fi
+  if [ -n "$files" ]; then
+    mv "$new" "$place/erudi-phone"          # the very last step: nothing after it can fail
+    return 0
+  fi
+  mv "$new" "$place/erudi-phone"
+  ln -sf "$place/erudi-phone" "$HOME/.local/bin/erudi-phone"
+
+  if [ -n "$owner" ]; then
+    "$place/erudi-phone" install --owner "$owner"
+  elif [ -f "$HOME/.config/erudi-phone/config.json" ]; then
+    "$place/erudi-phone" install
+  else
+    echo "Now run: erudi-phone install --owner <the number or address your iPhone sends iMessages from>"
+  fi
+  if ! command -v erudi-phone >/dev/null; then
+    printf '\n%s\n%s\n' "Add Erudi Phone to your PATH, then open a new terminal:" \
+      "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc"
+  fi
+  if [ -n "$changed" ]; then
+    printf '\n%s\n' "The program is now signed by somebody else than before, so macOS forgets its permissions. In each list below, select the old erudi-phone line, remove it with -, then add it again."
+  fi
+  cat <<TXT
 
 Next, in System Settings > Privacy & Security (click +, then Shift-Command-G to paste the path):
   Full Disk Access    $place/erudi-phone
   Accessibility       the same, for phone calls only
 macOS asks for the rest itself: Messages at the first message, Microphone at the first call. Be at the Mac for both.
+Then: erudi-phone check
 If it does not start: tail ~/.local/state/erudi-phone/service.log
 TXT
+}
+
+stop() { echo "$1" >&2; exit 1; }
+version() { "$1" --version 2>/dev/null | sed -n 's/^erudi-phone //p' || true; }
+signer() { codesign -dvv "$1" 2>&1 | grep '^Authority=' | head -1; }
+
+main "$@"   # last, so that an interrupted download of this script runs nothing

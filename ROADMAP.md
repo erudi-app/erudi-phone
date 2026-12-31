@@ -2,14 +2,10 @@
 
 What we plan, in order. Dates are not promised. Ideas and objections are welcome in the [issues](https://github.com/erudi-app/erudi-phone/issues).
 
-## 0.6: more than one agent
+## 0.8: more languages, and a session that stays open
 
-Nearly there, see the [changelog](CHANGELOG.md): Codex, a guide to write a connector, and a check that repairs what it can.
-
-## 0.7: easy to install
-
-- A signed program to download, so that Rust is no longer needed.
 - FaceTime in English, tried on real calls. Then other languages, with your help.
+- The session that receives your messages opens again by itself when it was closed.
 
 ## Later
 

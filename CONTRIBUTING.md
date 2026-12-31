@@ -7,7 +7,7 @@ Thank you for helping. Bug reports from a fresh install are as useful as code.
 ```bash
 cargo test                               # sends nothing, calls nobody
 claude plugin test connectors/claude-code     # the Claude Code plugin
-scripts/install.sh                       # builds, signs, and restarts the service
+scripts/install.sh --build               # builds, signs, and restarts the service
 ```
 
 You need neither a second Apple Account nor BlackHole for the tests. Those marked `#[ignore]` use real services with your own keys.
@@ -50,6 +50,8 @@ Between your last word and the first one of the agent, a breath and a small soun
 For maintainers. A version is a tag, and everything that goes with it is already on `main` when the tag is made: people read the README of the version they install.
 
 1. **One pull request prepares it**: the version in `Cargo.toml`, `Cargo.lock` and `connectors/claude-code/.claude-plugin/plugin.json`, the date in the [changelog](CHANGELOG.md), the roadmap, and the installation instructions (README, `references/setup.md` in the skill, `docs/install.md`, `docs/calls.md`) if they change.
-2. **Rehearse** from `main`: Actions > Release > Run workflow. It builds, signs and notarizes like the real one, and releases nothing. Download the result and try it on a Mac: messages, a call each way, `erudi-phone check`.
+2. **Rehearse** from `main`: Actions > Release > Run workflow. It builds, signs and notarizes like the real one, and releases nothing. Download the result, run `scripts/install.test.sh <its folder>`, and try it on a Mac: messages, a call each way, `erudi-phone check`.
 3. **Tag**: `git tag v1.2.3 && git push origin v1.2.3`. Tags cannot be moved or deleted. A mistake means a new version.
-4. **Publish the draft** that the workflow prepared, once its notes say what changes for the reader.
+4. **Publish the draft** that the workflow prepared, once its notes say what changes for the reader. From then on, every Mac installs it within a day: there is no taking it back, only a higher version.
+
+The plugin is updated only when its version changes, so a change to the skill or the plugin reaches people with the next release, not before.
