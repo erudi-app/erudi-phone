@@ -88,6 +88,14 @@ It does most of the work, and tells you exactly what to click for the rest: pass
 
 Your agent can only reach you while its Mac is awake. Plugged in, lid open, no automatic lock is ideal. Would you rather close your MacBook? [awake](https://github.com/rayanhanader/awake) keeps it working: `awake on` when you leave, `awake off` when you are back.
 
+### Update
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/erudi-app/erudi-phone/main/scripts/install.sh | bash
+```
+
+Then `claude plugin update erudi-phone@erudi`, and restart Claude Code.
+
 ## Use it
 
 Ask your agent, in your own words: *"Message me if you need a decision"*, *"Call me when the tests are done"*. Or from a terminal:

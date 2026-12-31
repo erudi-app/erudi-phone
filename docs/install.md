@@ -2,10 +2,7 @@
 
 Your agent can [do most of this for you](../README.md#install).
 
-You need a Mac with macOS 14 or newer (tested on macOS 26), an iPhone, and two tools to build the program:
-
-- Apple's command line tools: run `xcode-select --install`, then click Install;
-- [Rust](https://rustup.rs) 1.95 or newer. Open a new terminal once it is installed.
+You need a Mac with macOS 14 or newer (tested on macOS 26) and an iPhone.
 
 ## 1. An Apple Account for your agent
 
@@ -20,13 +17,14 @@ Your agent needs its own account, as a colleague would. That is how it can write
 ## 2. The program
 
 ```bash
-git clone https://github.com/erudi-app/erudi-phone && cd erudi-phone
-scripts/install.sh "+15551234567"     # your own number, with its country code
+curl -fsSL https://raw.githubusercontent.com/erudi-app/erudi-phone/main/scripts/install.sh | bash -s -- "+15551234567"     # your own number, with its country code
 ```
 
 If your iPhone sends iMessages from an email address, give that address instead: it is the one you saw on the Mac in step 1.
 
-It is built on your Mac. Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, paste `~/.local/opt/erudi-phone/erudi-phone`, and switch it on. This lets it read your answers. Apply it, and send a first message while you are at the Mac, because macOS asks once whether Erudi Phone may control Messages:
+This downloads the program, signed by Erudi and checked by Apple, and starts it. You can [read the script](../scripts/install.sh) first, or build the program yourself from a copy of the repository, with [Rust](https://rustup.rs) 1.95 or newer: `scripts/install.sh --build "+15551234567"`.
+
+Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, paste `~/.local/opt/erudi-phone/erudi-phone`, and switch it on. This lets it read your answers. Apply it, and send a first message while you are at the Mac, because macOS asks once whether Erudi Phone may control Messages:
 
 ```bash
 erudi-phone install
@@ -46,7 +44,7 @@ claude plugin install erudi-phone@erudi
 
 In the session that should receive your answers, type `/reload-plugins`, then `/rename main`, and send it any message. That session now receives your answers. You can choose another name in the plugin's options.
 
-**Codex** (0.173 or newer). Name the session with `/rename main`, then, from your copy of this repository:
+**Codex** (0.173 or newer). Name the session with `/rename main`, then, from a copy of this repository:
 
 ```bash
 mkdir -p ~/.codex/skills && cp -r connectors/claude-code/skills/erudi-phone ~/.codex/skills/

@@ -16,6 +16,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 ### Added
 
+- **Nothing to build any more**: the program is signed, checked by Apple, and downloaded by `scripts/install.sh`. It runs on Apple silicon and Intel. If you built it before, macOS asks for its permissions once more. `--build` still builds it.
 - `erudi-phone check` goes through everything messages and calls need, repairs what it can, and says what to do about the rest. The service also checks by itself, and tells the agent (`needs_attention`).
 - A connector for Codex: `erudi-phone connect codex`.
 - A guide to [write a connector](docs/connectors.md). Every line that concerns the agent now carries the `prompt` to give it.

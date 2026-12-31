@@ -9,10 +9,10 @@ You do the installation. The user only does what you cannot, and you tell them e
 - **Always theirs:** passwords, API keys, codes, "I am not a robot" tests, accepting Apple's terms, switching on a macOS permission. Never ask for a secret in the conversation, never try to get around a refusal.
 - **Ask before** signing them out of anything, installing software, or restarting the Mac.
 - **Look first.** Skip what is already done. This page can be started again at any point.
-- **Your shell may forget** the PATH and the folder between two commands. Start each one with:
+- **Your shell may forget** the PATH between two commands. Start each one with:
 
 ```bash
-cd ~/erudi-phone && export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" &&
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" &&
 ```
 
 ## Say this first
@@ -37,16 +37,12 @@ Then ask, in one message:
 ```bash
 sw_vers -productVersion                      # 14 or newer
 defaults read -g AppleLanguages | head -3    # for calls
-xcode-select -p                              # Apple's command line tools
-cargo --version                              # 1.95 or newer
 brew --version                               # for calls only
 claude --version                             # 2.1.275 or newer, if you are Claude Code
 erudi-phone check                            # already installed?
 ```
 
 - **Language.** Calls press FaceTime's buttons by name. French is tested. English is there but has not been tried on a real call: say so. In another language, only messages work for now.
-- **Command line tools:** `xcode-select --install` opens a window, they click Install. Wait until `xcode-select -p` answers.
-- **Rust:** `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y`. If it is too old: `rustup update stable`.
 - **Homebrew**, for calls: it asks for the password of the Mac, so they run the command from [brew.sh](https://brew.sh) in Terminal, with the "Next steps" it prints.
 
 ## 2. The agent's Apple Account
@@ -74,11 +70,10 @@ Before they sign out, have them check on the iPhone that the conversations they 
 ## 4. The program
 
 ```bash
-git clone https://github.com/erudi-app/erudi-phone ~/erudi-phone
-scripts/install.sh "+15551234567"        # question 3: their number, or their address
+curl -fsSL https://raw.githubusercontent.com/erudi-app/erudi-phone/main/scripts/install.sh | bash -s -- "+15551234567"     # question 3: their number, or their address
 ```
 
-The first build can take several minutes: run it in the background. If it says that `erudi-phone` is not in the PATH, add the line it prints to `~/.zshrc`.
+It downloads the program, signed by Erudi and checked by Apple, and starts it. If it says that `erudi-phone` is not in the PATH, add the line it prints to `~/.zshrc`.
 
 **Full Disk Access** lets the program read their answers. Before asking, tell them plainly:
 
@@ -124,13 +119,13 @@ If they wanted messages only, go to step 7.
 
 ## 6. Phone calls
 
-[Set up phone calls](https://github.com/erudi-app/erudi-phone/blob/main/docs/calls.md) has the details (`docs/calls.md` in your copy). In this order:
+[Set up phone calls](https://github.com/erudi-app/erudi-phone/blob/main/docs/calls.md) has the details. In this order:
 
 1. **Audio devices.** They run `brew install blackhole-2ch blackhole-16ch` in Terminal: it asks for the password of the Mac. Then the Mac restarts, and this session with it. Before, write down for them what to paste in Terminal afterwards: `cd "<the folder this session started in>" && claude --continue`, then "continue the setup". With Codex: `codex resume`, and the connector again.
 2. `system_profiler SPAudioDataType` must show both BlackHole devices at 48000. If not: `open -a "Audio MIDI Setup"`.
 3. In FaceTime's **Video** menu: Microphone is BlackHole 2ch, Output is BlackHole 16ch.
 4. **Accessibility**, to press the buttons of calls. It lets a program control the Mac, so say it. The same steps as Full Disk Access, with `Privacy_Accessibility` at the end of the address.
-5. **Something to listen with.** Suggest Whisper: free, and on this Mac. `brew install whisper-cpp`, then the model from `docs/calls.md` (574 MB).
+5. **Something to listen with.** Suggest Whisper: free, and on this Mac. `brew install whisper-cpp`, then the model from that page (574 MB).
 6. **The settings**, in `~/.config/erudi-phone/config.json`, without losing what is there: `answer_calls_from` and `whisper_model`, with its whole path. `answer_calls_from` is their name exactly as FaceTime shows it on this Mac, so they need a card in Contacts here, with the number or address they call from.
 7. `erudi-phone install`, then `erudi-phone check`. `microphone` stays a problem until the first call.
 
@@ -142,7 +137,7 @@ erudi-phone call "It works. This is your agent, calling from your Mac."
 
 If the microphone was asked during that call, make a second one. Then they call you, from FaceTime on the iPhone, audio only.
 
-**A better voice** is optional: the one of macOS is free, and sounds like a robot. ElevenLabs and Mistral need a key, and cost a few cents a call. They type the key themselves, with the `security` command of `docs/calls.md`.
+**A better voice** is optional: the one of macOS is free, and sounds like a robot. ElevenLabs and Mistral need a key, and cost a few cents a call. They type the key themselves, with the `security` command of that page.
 
 ## 7. Finish
 
