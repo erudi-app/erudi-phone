@@ -2,7 +2,7 @@
 
 Your open Codex session texts and calls you, and your answers arrive in it.
 
-You need Codex 0.173 or newer, and [the program](../../README.md#install).
+You need Codex 0.173 or newer, and [the program](../../docs/install.md).
 
 **1. Name your session.** In Codex, type `/rename main`.
 

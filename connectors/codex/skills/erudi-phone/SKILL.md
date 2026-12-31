@@ -56,4 +56,4 @@ A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" 
 
 Run `erudi-phone check`, and follow its `->` lines. If the service does not run at all: read the end of `~/.local/state/erudi-phone/service.log`. Usually Full Disk Access is missing for `~/.local/opt/erudi-phone/erudi-phone`, or there is no conversation with the owner yet. `listening` false: the connector is not running, or this session does not have the right name. The user runs `erudi-phone connect codex --session <name>` in a terminal.
 
-Not installed: tell the user what it involves (a build from source, a second Apple Account, Full Disk Access) and get their agreement, then follow https://github.com/erudi-app/erudi-phone#install. They grant the permissions and enter any key themselves.
+Not installed: tell the user what it involves (a build from source, a second Apple Account, Full Disk Access) and get their agreement, then follow the setup skill: https://raw.githubusercontent.com/erudi-app/erudi-phone/main/connectors/claude-code/skills/setup/SKILL.md (download it with curl, read all of it). They grant the permissions and enter any key themselves.

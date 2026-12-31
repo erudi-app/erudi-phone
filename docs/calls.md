@@ -1,6 +1,6 @@
 # Set up phone calls
 
-First make iMessage work ([Install](../README.md#install)). FaceTime must be signed in on this Mac with the same account, the agent's: open it once to check.
+First make iMessage work ([Install](install.md)). FaceTime must be signed in on this Mac with the same account, the agent's: open it once to check.
 
 ## 1. Two audio devices
 

@@ -381,11 +381,27 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
     Ok(())
 }
 
+/// After a restart of the service, a connector takes ten seconds to come back: that is not a problem to report.
+fn patiently(mut ask: impl FnMut() -> Result<Value>, more: usize, pause: Duration) -> Result<Value> {
+    let mut answer = ask()?;
+    for _ in 0..more {
+        if !answer["checks"].as_array().is_some_and(|all| all.iter().any(|c| c["name"] == "agent" && c["ok"] == false)) {
+            break;
+        }
+        std::thread::sleep(pause);
+        answer = ask()?;
+    }
+    Ok(answer)
+}
+
 /// Everything that messages and calls need, for a person or as JSON.
 pub fn check(as_json: bool) -> Result<i32> {
-    let mut out = Vec::new();
-    let asked = ask_at(&config::socket_path(), &Request::Check, &mut out);
-    let answer: Value = serde_json::from_slice(&out).unwrap_or_default();
+    let asked = patiently(|| {
+        let mut out = Vec::new();
+        ask_at(&config::socket_path(), &Request::Check, &mut out)?;
+        Ok(serde_json::from_slice(&out).unwrap_or_default())
+    }, 7, Duration::from_secs(2));
+    let answer = asked.as_ref().cloned().unwrap_or_default();
     if let Some(why) = asked.err().map(|e| format!("{e:#}")).or(answer["error"].as_str().map(String::from)) {
         let log = std::fs::read_to_string(config::state_dir().join("service.log")).unwrap_or_default();
         let answer = json!({"checks": [{"name": "service", "ok": false, "problem": why, "last_log_line": log.lines().last(),
@@ -471,6 +487,12 @@ fn domain() -> String {
     format!("gui/{}", unsafe { libc::getuid() })
 }
 
+/// As Messages writes it: a number without its spaces and signs, an email address untouched.
+fn address(owner: &str) -> String {
+    let owner = owner.trim();
+    if owner.contains('@') { owner.into() } else { owner.replace([' ', '-', '(', ')'], "") }
+}
+
 pub fn install(owner: Option<String>, chat_id: Option<i64>) -> Result<Value> {
     let mut settings = match config::load() {
         Ok(settings) => settings,
@@ -482,7 +504,7 @@ pub fn install(owner: Option<String>, chat_id: Option<i64>) -> Result<Value> {
     }
     if let Some(owner) = owner {
         // The service finds the conversation: this program has no access to Messages when run from a terminal.
-        (settings.chat_id, settings.owner, settings.account) = (0, Some(owner.replace([' ', '-', '(', ')'], "")), None);
+        (settings.chat_id, settings.owner, settings.account) = (0, Some(address(&owner)), None);
     }
     config::save(&settings)?;
     let dir = config::state_dir();
@@ -538,6 +560,23 @@ mod tests {
     use crate::core::tests::{World, start};
     use std::sync::mpsc;
     use std::time::Instant;
+
+    #[test]
+    fn the_address_of_the_owner_is_kept_as_messages_writes_it() {
+        assert_eq!(address(" +1 (555) 123-4567 "), "+15551234567");
+        assert_eq!(address("first-last@example.com"), "first-last@example.com", "a hyphen belongs to an email address");
+    }
+
+    #[test]
+    fn a_check_gives_the_agent_time_to_come_back() {
+        let answer = |agent: bool| json!({"checks": [{"name": "messages", "ok": true}, {"name": "agent", "ok": agent}]});
+        let mut asked = 0;
+        let last = patiently(|| { asked += 1; Ok(answer(asked == 3)) }, 5, Duration::ZERO).unwrap();
+        assert_eq!((asked, last["checks"][1]["ok"] == true), (3, true));
+        let mut asked = 0;
+        patiently(|| { asked += 1; Ok(answer(false)) }, 5, Duration::ZERO).unwrap();
+        assert_eq!(asked, 6, "then it says so");
+    }
 
     struct Service {
         world: World,

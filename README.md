@@ -52,83 +52,27 @@ Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex),
 
 ## Install
 
-**Let your agent do it.** Paste this into Claude Code or Codex, on the Mac:
+**Your agent installs it with you.** Paste this into Claude Code or Codex, on the Mac:
 
 ```
-Set up Erudi Phone on this Mac. Read https://github.com/erudi-app/erudi-phone#install
-and docs/calls.md in the repository, then go step by step, messages first, calls next.
-Run every command you can. Stop at what only I can do, tell me exactly where to click,
-and wait for me. Never ask me for a password or a key in this conversation.
-Finish with "erudi-phone check" and a real message to my iPhone.
+Set up Erudi Phone on this Mac with me. Download this skill with curl, read all of it, and follow it:
+https://raw.githubusercontent.com/erudi-app/erudi-phone/main/connectors/claude-code/skills/setup/SKILL.md
 ```
 
-Only you can create the agent's Apple Account, sign in, grant the macOS permissions, type your passwords and keys, and restart your agent. Your agent does the rest.
+It does most of the work, and tells you exactly what to click for the rest: passwords, codes, Apple's terms and macOS permissions stay yours. You can read [the skill](connectors/claude-code/skills/setup/SKILL.md) first.
 
-**Or do it yourself.** You need a Mac with macOS 14 or newer (tested on macOS 26), an iPhone, and two tools to build the program:
+**What people ask before they start:**
 
-- Apple's command line tools: run `xcode-select --install`, then click Install;
-- [Rust](https://rustup.rs) 1.95 or newer. Open a new terminal once it is installed.
+- **Do I have to change the iCloud account of my Mac? No.** You sign in to the agent's account in two apps only, Messages and FaceTime. Your files, photos and App Store keep your own account.
+- **And my own messages?** They stay on your iPhone. On this Mac, Messages and FaceTime show the agent's conversations instead of yours, so a Mac you keep for your agents is ideal.
+- **Which number or address goes where?** The agent's account has its own email address, and that is what you see on your iPhone. The program needs *yours*: the number or address your iPhone sends iMessages from, in Settings > Apps > Messages > Send & Receive.
+- **What does it cost?** Nothing, with the voice of macOS, which sounds like a robot. Better voices need your own ElevenLabs or Mistral key.
 
-### 1. An Apple Account for your agent
+**Rather do it yourself?** [Install by hand](docs/install.md), then [set up phone calls](docs/calls.md).
 
-Your agent needs its own account, as a colleague would. That is how it can write to you and ring you. It is free.
+### Keep the Mac awake
 
-1. **Create it** on [account.apple.com](https://account.apple.com) > Create Your Apple Account. Use an email address that has no Apple Account yet. Apple also asks for a phone number, to verify it is you: yours will do.
-2. **Messages, on the Mac.** If your own account is there, sign out first: Messages > Settings > iMessage > Sign Out. Then sign in with the agent's account.
-3. **FaceTime, on the Mac**, for phone calls. The same: FaceTime > Settings > General > Sign Out, then sign in with the agent's account.
-4. **Say hello.** From your iPhone, send an iMessage to the agent's address, and answer it from the Mac. Both bubbles must be blue. Save that address as a contact on your iPhone, so that you see who is calling.
-
-Your iPhone keeps your own account. On this Mac, Messages and FaceTime now belong to the agent and no longer show your own conversations, so a Mac you keep for your agents is ideal.
-
-### 2. The program
-
-```bash
-git clone https://github.com/erudi-app/erudi-phone && cd erudi-phone
-scripts/install.sh "+15551234567"     # your own number, with its country code
-```
-
-If your iPhone sends iMessages from an email address, give that address instead: it is the one you saw on the Mac in step 1.
-
-It is built on your Mac. Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, paste `~/.local/opt/erudi-phone/erudi-phone`, and switch it on. This lets it read your answers. Apply it, and send a first message while you are at the Mac, because macOS asks once whether Erudi Phone may control Messages:
-
-```bash
-erudi-phone install
-erudi-phone send --no-reply "Hello from your Mac."
-```
-
-`command not found`? Run `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc`, then open a new terminal.
-
-### 3. Your agent
-
-**Claude Code** (2.1.275 or newer). The plugin brings the connection and the skill that teaches your agent when to write and when to call:
-
-```bash
-claude plugin marketplace add erudi-app/erudi-phone
-claude plugin install erudi-phone@erudi
-```
-
-Quit Claude Code, come back to the same conversation with `claude --continue`, name it with `/rename main`, and send it any message. That session now receives your answers. You can choose another name in the plugin's options.
-
-**Codex** (0.173 or newer). Name the session with `/rename main`, then, from your copy of this repository:
-
-```bash
-mkdir -p ~/.codex/skills && cp -r connectors/codex/skills/erudi-phone ~/.codex/skills/
-erudi-phone connect codex --session main     # in another terminal, keep it running
-```
-
-[More about Codex](connectors/codex). **Another agent**: [a short guide](docs/connectors.md).
-
-### 4. See that it works
-
-```bash
-erudi-phone check
-```
-
-It goes through what messages need, and calls once you have set them up. It repairs what it can, and says what to do about the rest. When it is happy, tell your agent: *"Send me a message, and wait for my answer."* Reply from your iPhone: the answer appears in the session.
-
-### 5. Phone calls
-
-Ten more minutes: two virtual audio devices, two permissions, and something to listen with. Follow [Set up phone calls](docs/calls.md).
+Your agent can only reach you while its Mac is awake. Plugged in, lid open, no automatic lock is ideal. Would you rather close your MacBook? [awake](https://github.com/rayanhanader/awake) keeps it working: `awake on` when you leave, `awake off` when you are back.
 
 ## Use it
 
@@ -154,6 +98,8 @@ Erudi Phone can read your Messages database, which is a lot to ask. It reads one
 
 | | |
 |---|---|
+| [The setup skill](connectors/claude-code/skills/setup/SKILL.md) | What your agent follows to install everything with you |
+| [Install by hand](docs/install.md) | Every step, without an agent |
 | [Set up phone calls](docs/calls.md) | Audio devices, permissions, voices, and what to do when it stays silent |
 | [Configuration](docs/configuration.md) | Every setting, and what we recommend |
 | [Connectors](docs/connectors.md) | Connect another agent |
@@ -165,7 +111,7 @@ Erudi Phone can read your Messages database, which is a lot to ask. It reads one
 ## Good to know
 
 - macOS only. Erudi Phone presses FaceTime's buttons by name: French is tested, English is there but has not been tried on a real call yet. [Adding a language](CONTRIBUTING.md#add-a-language) is a small change.
-- Your Mac must be awake. Calls with a locked screen have not been tested.
+- Calls have not been tested with a locked screen or a closed lid.
 - To remove it: `erudi-phone uninstall` stops the service and keeps the history. Then delete `~/.local/opt/erudi-phone`, `~/.local/state/erudi-phone`, `~/.config/erudi-phone` and `~/.config/erudi-phone-signing`.
 - It uses Messages and FaceTime the way you would, on an account of your own. Apple may limit an account that sends too much; Erudi Phone stops by itself when something looks like a loop.
 
