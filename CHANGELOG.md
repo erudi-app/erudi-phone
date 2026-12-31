@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
+## Unreleased
+
+### Added
+
+- A connector for Codex: `erudi-phone connect codex`. Not tried on a real call yet.
+- A guide to [write a connector](docs/connectors.md). Every line that concerns the agent now carries the `prompt` to give it.
+
 ## 0.5.0 - 2026-12-31
 
 First release under the name Erudi Phone. It was called heyboss.

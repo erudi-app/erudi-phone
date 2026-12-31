@@ -1,6 +1,6 @@
 # How it works
 
-One Rust program runs in the background under launchd. A small TypeScript plugin sits inside Claude Code. They talk through a Unix socket.
+One Rust program runs in the background under launchd. A small [connector](connectors.md) links it to your agent: a TypeScript plugin inside Claude Code, or `erudi-phone connect codex`. They talk through a Unix socket. The drawings below show Claude Code; Codex works the same way.
 
 ```mermaid
 flowchart LR
@@ -64,5 +64,7 @@ sequenceDiagram
 | `src/live.rs` | Live transcription over a WebSocket |
 | `src/conversation.rs` | Who talks when. The heart of a call, without any audio or network |
 | `src/speaker.rs`, `src/pitch.rs` | Sentences into speech, playback, speed and pitch |
+| `src/prompt.rs` | What the agent reads, the same for every connector |
+| `src/codex.rs` | The Codex connector |
 | `src/tools.rs` | Which recogniser and which voice, and what replaces them when they fail |
-| `connectors/claude-code` | The Claude Code plugin |
+| `connectors/claude-code` | The Claude Code connector, a plugin |

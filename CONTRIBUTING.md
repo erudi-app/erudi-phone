@@ -26,7 +26,7 @@ A variant of `Voice` in `src/speaker.rs` that calls `sound` with 48 kHz samples 
 
 ### Add another agent
 
-`erudi-phone listen` prints one JSON event per line, `erudi-phone seen` acknowledges it, and `erudi-phone speak` reads the answer during a call. The Claude Code plugin is about 200 lines around those three.
+[Connectors](docs/connectors.md) explains the few lines of JSON to exchange. The Claude Code one is about 200 lines of TypeScript, the Codex one about 350 lines of Rust, tests aside.
 
 ## Pull requests
 

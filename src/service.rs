@@ -4,6 +4,7 @@ use crate::config::{self, Config};
 use crate::core::{self, Core, Host, Refused};
 use crate::imessage::{Messages, Phone};
 use crate::conversation::{Conversation, FromAgent};
+use crate::prompt::Prompter;
 use crate::speaker::Player;
 use crate::tools::CallTools;
 use crate::{call, process};
@@ -307,8 +308,9 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
     }
     let out = Arc::new(Mutex::new(stream.try_clone()?));
     out.lock().unwrap().set_write_timeout(Some(Duration::from_secs(30)))?; // a stalled client must not keep its place
+    let prompter = Arc::new(Mutex::new(Prompter::default()));
     let writer = |out: Arc<Mutex<UnixStream>>| move |value: &Value| out.lock().unwrap().write_all(format!("{value}\n").as_bytes()).is_ok();
-    let mut say = writer(out.clone());
+    let say = writer(out.clone());
     let done = |r: Result<()>, value: Value| match r {
         Ok(()) => value,
         Err(e) => json!({"error": format!("{e:#}"), "code": 1}),
@@ -326,9 +328,10 @@ fn answer(core: &Arc<Core>, stream: UnixStream) -> Result<()> {
             // Not for a second listener, which is about to be turned away.
             let live = (!core.has_listener()).then(|| {
                 let (c, g, emit) = (core.clone(), gone.clone(), writer(out.clone()));
-                std::thread::spawn(move || c.listen_live(emit, || g.load(Ordering::SeqCst)))
+                let (p, emit) = (prompter.clone(), emit);
+                std::thread::spawn(move || c.listen_live(|v| emit(&p.lock().unwrap().complete(v)), || g.load(Ordering::SeqCst)))
             });
-            let ended = core.listen(&mut say, || gone.load(Ordering::SeqCst));
+            let ended = core.listen(|v| say(&prompter.lock().unwrap().complete(v)), || gone.load(Ordering::SeqCst));
             gone.store(true, Ordering::SeqCst);
             core.wake();
             if let Some(live) = live {

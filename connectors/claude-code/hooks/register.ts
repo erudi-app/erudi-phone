@@ -19,59 +19,22 @@ let turn: string | null = null
 let answering: { turnId: string; answer: number } | null = null
 
 /** A phone call in progress. `answer` numbers the owner's last words: every reply carries it. */
-let call: { answer: number; speaker: ChildToken | null; turns: number; byOwner: boolean; language: string | null; model: string | null } | null = null
-
-function prompt(line: string): Entry {
-  const event = JSON.parse(line)
-  const from = ['reply', 'reaction', 'voice', 'transcript', 'edited', 'unsent'].includes(event.type)
-    ? 'iMessage from the owner'
-    : 'Notice from erudi-phone'
-  return { id: event.event, text: `${from} (follow the Erudi Phone skill): ${line}` }
-}
-
-type Words = { answer: number; said: string; interrupted?: string; continued?: boolean; just_said?: string; unreadable?: boolean; opening_not_said?: string; waiting?: boolean; called?: boolean }
-
-/** The rules come with the first words, then now and then: a long call must not bury them. */
-const RULES_EVERY = 8
-
-function spoken(words: Words, turn: number, byOwner: boolean, language: string | null): string {
-  const notes = []
-  const inLanguage = language ? `in ${language}, whatever language they speak` : 'in the language they speak'
-  if (turn === 0 && byOwner) notes.push(words.opening_not_said ? 'They are the one calling: greet them in a word and answer.' : 'They are the one calling, and have already been greeted.')
-  if (words.interrupted) notes.push(`They spoke over you and did not hear this, or only its start: "${words.interrupted}". Say again what still matters, or refer to it.`)
-  if (words.continued) notes.push('You answered before they had finished, and they did not hear you. These are their whole words, put back together: they replace the beginning you already have.')
-  if (words.just_said) notes.push(`You have just said "${words.just_said}" while they waited: go straight to the answer, without another small word.`)
-  if (words.unreadable) notes.push('They spoke, but it could not be transcribed: ask them to say it again.')
-  if (words.opening_not_said && !byOwner) notes.push(`You have not said your message yet: "${words.opening_not_said}".`)
-  if (words.waiting) notes.push((words.called ? 'You have just asked them whether they were back. ' : '') + 'You are waiting for them. Words meant for somebody else, or that make no sense: reply with [wait] and nothing else. Words meant for you, even "wait, I am coming": always answer aloud, since silence would sound like a bug, and end with [wait] if they are still away.')
-  else notes.push('If they ask you to wait, however they put it, always confirm it aloud ("Okay, I\'ll wait.") and end with [wait]; then carry on with your work, if any, without talking.')
-  return [
-    `Live phone call. The owner says: "${words.said}"`,
-    ...notes,
-    // Thinking first costs one to four seconds of silence.
-    'Do not think before writing: your very first token is the first spoken word of the answer.',
-    turn % RULES_EVERY !== 0 ? `Read aloud as you write it: short, spoken, at once, ${inLanguage}.` : `Everything you write now is read aloud as you write it. Answer at once, ${inLanguage}, without markdown, lists, links or code. Start with a very short sentence, then one more at most: details only if they ask. Answer from what you already know, with no tool, unless the answer would be wrong without one or they ask for it. Before using a tool, say in a few words what you are going to look at. Hang up only if they ask you to or say goodbye; a question about hanging up is not a request. The transcript can be wrong: ask again rather than guess. (Erudi Phone skill, phone calls)`,
-  ].join('\n')
-}
+let call: { answer: number; speaker: ChildToken | null; model: string | null } | null = null
 
 async function live($: EngineInterface, line: string): Promise<void> {
   const event = JSON.parse(line)
   if (event.call === 'preparing') {
     await open($, event.model ?? null)
     // One small turn with the model of the call, so that it has read the conversation before the owner speaks.
-    if (event.model) void pass($, 'A phone call with the owner is about to start. Reply with one word: Ready.', 0, 3)
+    if (event.prompt) void pass($, event.prompt, 0, 3)
   } else if (event.call === 'started') {
     if (!call) await open($, event.model ?? null)
-    if (!call) return
-    call.byOwner = event.by === 'owner'
-    call.language = event.answer_in ?? null
   } else if (event.call === 'said' && call) {
     // Set before submitting: the next model request is the one that reads these words.
-    call.answer = event.words.answer
-    const text = spoken(event.words, call.turns++, call.byOwner, call.language)
+    call.answer = event.answer
     // Like Ctrl+Enter: what the owner says must not wait for a long tool to finish.
-    if (turn !== null && (!event.words.waiting || event.words.called)) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
-    void pass($, text, event.words.answer, 3) // not awaited: the next words must be able to interrupt this turn
+    if (turn !== null && event.interrupt) await $.turn.abort({ turnId: turn }).catch(error => $.ui.log(`not interrupted: ${error}`, { to: 'debug' }))
+    void pass($, event.prompt, event.answer, 3) // not awaited: the next words must be able to interrupt this turn
   } else if (event.call === 'ended') {
     await hangUp($)
   }
@@ -80,7 +43,7 @@ async function live($: EngineInterface, line: string): Promise<void> {
 async function open($: EngineInterface, model: string | null): Promise<void> {
   await hangUp($)
   const home = await $.env.get('HOME')
-  call = { answer: 0, speaker: null, turns: 0, byOwner: false, language: null, model }
+  call = { answer: 0, speaker: null, model }
   call.speaker = (await $.process.open({ argv: [`${home}/.local/bin/erudi-phone`, 'speak'] })).token
 }
 
@@ -150,7 +113,10 @@ async function listen($: EngineInterface): Promise<void> {
     const lines = buffer.split('\n')
     buffer = lines.pop() ?? ''
     for (const line of lines) {
-      if (line.startsWith('{"event"')) void deliver($, prompt(line))
+      if (line.startsWith('{"event"')) {
+        const { event: id, prompt: text } = JSON.parse(line)
+        void deliver($, { id, text })
+      }
       else if (line.startsWith('{"call"')) calls = calls.then(() => live($, line)).catch(error => $.ui.log(`call: ${error}`))
     }
   }

@@ -32,7 +32,7 @@ The voice on the phone is **the very session that is doing the work**, with ever
 - **Your answer wakes the agent up.** Nothing polls it, so waiting costs no tokens.
 - **No phone number to rent, no server, no app to install.** Your Mac, your iPhone and a second Apple Account.
 
-Works with [Claude Code](https://code.claude.com) today. The program itself knows nothing about any agent: each one gets a small [connector](connectors), and Codex is [next](ROADMAP.md). Sending messages already works from anything that can run a command.
+Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex). The program itself knows nothing about any agent: each one gets a small connector, and [a short guide](docs/connectors.md) explains how to write another. Sending messages works from anything that can run a command.
 
 ## Install
 
@@ -58,7 +58,9 @@ Send a first message while you are at the Mac, because macOS asks once whether E
 erudi-phone send --no-reply "Hello from your Mac."
 ```
 
-**2. The Claude Code plugin**
+**2. Your agent**
+
+For Codex, follow [its connector](connectors/codex). For Claude Code, install the plugin:
 
 ```
 /plugin install erudi-phone --marketplace erudi-app/erudi-phone
@@ -93,6 +95,7 @@ Erudi Phone can read your Messages database, which is a lot to ask. It reads one
 |---|---|
 | [Set up phone calls](docs/calls.md) | Audio devices, permissions, voices, and what to do when it stays silent |
 | [Configuration](docs/configuration.md) | Every setting, and what we recommend |
+| [Connectors](docs/connectors.md) | Connect another agent |
 | [How it works](docs/architecture.md) | From your voice to the agent and back |
 | [Design choices](docs/decisions.md) | Why Rust, why FaceTime, why the same session, and what we tried and dropped |
 | [Performance](docs/performance.md) | What makes an answer fast or slow, with our measurements |

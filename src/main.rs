@@ -1,16 +1,18 @@
 mod call;
+mod codex;
 mod config;
 mod conversation;
 mod core;
 mod ear;
 mod imessage;
-mod process;
 mod live;
-mod tools;
 mod pitch;
+mod process;
+mod prompt;
 mod recognizer;
 mod service;
 mod speaker;
+mod tools;
 mod voice;
 
 use clap::{Parser, Subcommand};
@@ -66,11 +68,24 @@ enum Cmd {
     },
     /// Hang up
     Hangup,
+    /// Connect an agent that has no plugin for it. Keep it running
+    Connect {
+        #[arg(value_enum)]
+        agent: Agent,
+        /// The open session that receives the messages and calls
+        #[arg(long, default_value = "main")]
+        session: String,
+    },
     /// Speak during a call: one JSON object per line on standard input (used by the Claude Code mod)
     #[command(hide = true)]
     Speak,
     #[command(hide = true)]
     Service,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Agent {
+    Codex,
 }
 
 fn main() {
@@ -110,6 +125,7 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
             service::ask(&Request::Call { opening })
         }
         Cmd::Hangup => service::ask(&Request::Hangup),
+        Cmd::Connect { agent: Agent::Codex, session } => codex::connect(&session),
         Cmd::Speak => service::speak(),
         Cmd::Service => service::run().map(|()| 0),
     }
