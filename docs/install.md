@@ -61,6 +61,8 @@ erudi-phone check
 
 It goes through what messages need, and calls once you have set them up. It repairs what it can, and says what to do about the rest. When it is happy, tell your agent: *"Send me a message, and wait for my answer."* Reply from your iPhone: the answer appears in the session.
 
+**Voice messages** use Apple's transcript when there is one, which is not always. For all of them to arrive as text, in any language, [install Whisper](calls.md#3-something-to-listen-with): it runs on your Mac.
+
 ## 5. Phone calls
 
 Ten more minutes: two virtual audio devices, two permissions, and something to listen with. Follow [Set up phone calls](calls.md).

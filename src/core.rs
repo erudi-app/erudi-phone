@@ -442,6 +442,12 @@ impl Core {
         Ok(self.db().query_row("SELECT guid FROM voices WHERE state='waiting' AND next_try<=? ORDER BY next_try, since, rowid LIMIT 1", [self.host.now()], |r| r.get(0)).optional()?)
     }
 
+    /// Whether the last voice message that was dealt with could not be turned into text.
+    pub fn voice_failed(&self) -> Result<bool> {
+        let last: Option<String> = self.db().query_row("SELECT state FROM voices WHERE state!='waiting' ORDER BY since DESC, rowid DESC LIMIT 1", [], |r| r.get(0)).optional()?;
+        Ok(last.as_deref() == Some("failed"))
+    }
+
     /// Apple's transcript and the audio file, when they have arrived, and how long ago the message did.
     pub fn voice(&self, guid: &str) -> Result<(Option<String>, Option<PathBuf>, f64)> {
         let voice = self.phone.voice(guid)?;
