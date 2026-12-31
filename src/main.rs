@@ -127,7 +127,7 @@ fn run(command: Cmd) -> anyhow::Result<i32> {
         Cmd::Listen => service::ask(&Request::Listen),
         Cmd::Seen { event } => service::ask(&Request::Seen { event }),
         Cmd::Install { owner, chat_id } => show(service::install(owner, chat_id)?),
-        Cmd::Update => show(update::now(service::in_call())?),
+        Cmd::Update => show(update::now()?),
         Cmd::Uninstall => show(service::uninstall()?),
         Cmd::Call { mut opening } => {
             if opening == "-" {

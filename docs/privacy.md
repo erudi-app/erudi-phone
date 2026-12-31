@@ -12,7 +12,7 @@ The permission is granted to that one signed program, not to your terminal or to
 
 **One setting of macOS is changed**, only if you set up calls. FaceTime's banner is drawn like an iPhone app, and such apps show their buttons to other programs only when `ApplicationAccessibilityEnabled` is on. macOS can switch it off at a restart, and calls then stop working without a word, so Erudi Phone switches it on again. It gives no program a new permission: those you already allowed under Accessibility can also read apps of that kind. To put it back after uninstalling: `defaults delete com.apple.Accessibility ApplicationAccessibilityEnabled`, then restart.
 
-**Updates** replace the program by themselves, so you also trust those who can publish a version. macOS keeps its permissions only for a program signed with the same Apple certificate, and Erudi Phone refuses any other. To decide yourself, set `automatic_updates` to `false`.
+**Updates** replace the program by themselves, so you also trust those who can publish a version. macOS keeps its permissions only for a program signed with the same Apple certificate, and Erudi Phone refuses any other. That signature covers the program and the skill inside it. The Claude Code plugin is not signed: it comes from the repository on GitHub, and is worth what its access is worth. To decide yourself, set `automatic_updates` to `false`.
 
 **Microphone**, for calls, is used on BlackHole, which carries your voice from the call.
 

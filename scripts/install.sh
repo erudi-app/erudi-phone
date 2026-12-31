@@ -7,7 +7,7 @@
 set -euo pipefail
 
 main() {
-  local build="" files="" owner="" place="$HOME/.local/opt/erudi-phone" new changed="" skill="connectors/claude-code/skills/erudi-phone"
+  local build="" files="" found owner="" place="$HOME/.local/opt/erudi-phone" new changed=""
   local ours='identifier "app.erudi.phone" and anchor apple generic and certificate leaf[subject.OU] = "FAF8JCAT86"'
   local from="${ERUDI_PHONE_RELEASE:-https://github.com/erudi-app/erudi-phone/releases/latest/download}"
   for word in "$@"; do
@@ -34,22 +34,23 @@ main() {
     codesign --verify --strict -R="$ours" "$folder/erudi-phone" 2>/dev/null || stop "This program was not signed by Erudi. Nothing was changed."
     cp "$folder/erudi-phone" "$new"
     # Before anything changes: does it run on this Mac, and is it the version we expect?
-    case "$("$new" --version 2>/dev/null)" in
-      "erudi-phone "${ERUDI_PHONE_VERSION:-[0-9]}*) ;;
-      *) rm -f "$new"; stop "The new program does not run on this Mac. Nothing was changed.";;
-    esac
-    skill="$folder/skill"
+    found="$(version "$new")"
+    [ -n "$found" ] && [ "$found" = "${ERUDI_PHONE_VERSION:-$found}" ] || { rm -f "$new"; stop "The new program does not run on this Mac. Nothing was changed."; }
     cp "$folder/LICENSE" "$folder/THIRD-PARTY-LICENCES.txt" "$place/"
   fi
 
   # macOS ties its permissions to who signed the program.
   if [ -f "$place/erudi-phone" ] && [ "$(signer "$place/erudi-phone")" != "$(signer "$new")" ]; then changed=yes; fi
-  [ ! -f "$place/erudi-phone" ] || cp -p "$place/erudi-phone" "$place/erudi-phone.previous"
+  # The version before is kept to go back to. Installing the same one twice must not lose it.
+  if [ -f "$place/erudi-phone" ] && [ "$(version "$place/erudi-phone")" != "$(version "$new")" ]; then
+    cp -p "$place/erudi-phone" "$place/erudi-phone.previous"
+  fi
+  if [ -n "$files" ]; then
+    mv "$new" "$place/erudi-phone"          # the very last step: nothing after it can fail
+    return 0
+  fi
   mv "$new" "$place/erudi-phone"
   ln -sf "$place/erudi-phone" "$HOME/.local/bin/erudi-phone"
-
-  agents
-  [ -z "$files" ] || return 0
 
   if [ -n "$owner" ]; then
     "$place/erudi-phone" install --owner "$owner"
@@ -76,23 +77,8 @@ If it does not start: tail ~/.local/state/erudi-phone/service.log
 TXT
 }
 
-# What the agents have installed follows the program. Only what is already there, and never at the cost of the update.
-agents() {
-  local claude codex="$HOME/.codex/skills/erudi-phone"
-  if grep -qs '"erudi-phone@erudi"' "$HOME/.claude/plugins/installed_plugins.json"; then
-    for claude in "$HOME/.local/bin/claude" /opt/homebrew/bin/claude /usr/local/bin/claude "$(command -v claude || true)"; do
-      [ -x "$claude" ] || continue
-      { "$claude" plugin marketplace update erudi && "$claude" plugin update erudi-phone@erudi; } </dev/null >/dev/null 2>&1 \
-        && echo "The Claude Code plugin is up to date. Open sessions take it with /reload-plugins." || echo "The Claude Code plugin could not be updated: run claude plugin update erudi-phone@erudi" >&2
-      break
-    done
-  fi
-  if [ -d "$codex" ] && [ -d "$skill" ]; then
-    cp -R "$skill/." "$codex/" && echo "The Codex skill is up to date."
-  fi
-}
-
 stop() { echo "$1" >&2; exit 1; }
+version() { "$1" --version 2>/dev/null | sed -n 's/^erudi-phone //p' || true; }
 signer() { codesign -dvv "$1" 2>&1 | grep '^Authority=' | head -1; }
 
 main "$@"   # last, so that an interrupted download of this script runs nothing

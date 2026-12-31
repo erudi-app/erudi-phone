@@ -184,7 +184,8 @@ impl Core {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn sending(&self) -> MutexGuard<'_, ()> {
+    /// Held while a message leaves.
+    pub fn sending(&self) -> MutexGuard<'_, ()> {
         self.sending.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -738,7 +739,7 @@ impl Core {
             "may_send": may_send,
             "waiting": list("waiting")?,
             "answered": list("answered")?,
-            "in_call": self.call().is_some(),
+            "in_call": self.calling.load(Ordering::SeqCst), // from the preparation to the end
             "unseen_events": unseen(&db)?.len(),
             "voices_to_transcribe": db.query_row("SELECT count(*) FROM voices WHERE state='waiting'", [], |r| r.get::<_, i64>(0))?,
             "last_send": last.map(|s| json!({"text": s.text, "state": s.state, "error": s.error, "sent_at": iso(s.at)})),

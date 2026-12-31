@@ -50,7 +50,11 @@ erudi-phone hangup
 
 ## Updates
 
-Erudi Phone updates itself. `updated` is for you: do not write or call about it. In Claude Code, its new plugin loads with `/reload-plugins`: suggest it when the user is at their computer. `update_available` comes when the program was built on this Mac: tell them how when they are there.
+Erudi Phone updates itself. None of these is worth a message or a call: act, and mention it when the user is at their computer.
+
+- `updated`: in Claude Code, run `claude plugin marketplace update erudi && claude plugin update erudi-phone@erudi`, and suggest `/reload-plugins`. In Codex, the skill is already new.
+- `update_undone`: the new version did not stay up, and the one before is back. Nothing to repair: offer to report it, with the end of the log and no personal data.
+- `update_available`: it could not be installed by itself. `why_not_done` says what to do.
 
 ## Before anything irreversible
 

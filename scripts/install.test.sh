@@ -24,13 +24,14 @@ try "Now run: erudi-phone install --owner" "$signed" piped
 "$program" --version && [ -L "$tmp/home/.local/bin/erudi-phone" ] || { echo "FAIL  not installed"; failed=1; }
 codesign --force -s - "$program" 2>/dev/null
 try "macOS forgets its permissions" "$signed" "$here/install.sh"
-echo old > "$program"
-ERUDI_PHONE_VERSION=9.9.9 try "does not run on this Mac" "$signed" "$here/install.sh" --files-only
-[ "$(cat "$program")" = old ] && echo "ok    another version than expected changes nothing" || { echo "FAIL  replaced by an unexpected version"; failed=1; }
-mkdir -p "$tmp/home/.claude/plugins"; echo '{"erudi-phone@erudi": []}' > "$tmp/home/.claude/plugins/installed_plugins.json"
-printf '#!/bin/sh\necho "$@" >> "%s/asked"\n' "$tmp" > "$tmp/home/.local/bin/claude"; chmod +x "$tmp/home/.local/bin/claude"
-try "plugin is up to date" "$signed" "$here/install.sh" --files-only
-grep -q "plugin update erudi-phone@erudi" "$tmp/asked" && echo "ok    the plugin follows" || { echo "FAIL  the plugin was not updated"; failed=1; }
-[ "$(cat "$program.previous")" = old ] && echo "ok    the version before is kept" || { echo "FAIL  nothing to go back to"; failed=1; }
+older() { printf '#!/bin/sh\necho erudi-phone 0.0.1\n' > "$program"; chmod +x "$program"; }
+older
+export ERUDI_PHONE_VERSION=9.9.9; try "does not run on this Mac" "$signed" "$here/install.sh" --files-only; unset ERUDI_PHONE_VERSION
+[ "$("$program" --version)" = "erudi-phone 0.0.1" ] && echo "ok    another version than expected changes nothing" || { echo "FAIL  replaced by an unexpected version"; failed=1; }
+for time in first second; do
+  HOME="$tmp/home" ERUDI_PHONE_RELEASE="file://$signed" "$here/install.sh" --files-only >/dev/null 2>&1 || { echo "FAIL  $time time"; failed=1; }
+  [ "$("$program.previous" --version)" = "erudi-phone 0.0.1" ] && [ "$("$program" --version)" != "erudi-phone 0.0.1" ] \
+    && echo "ok    replaced, and the version before is kept ($time time)" || { echo "FAIL  nothing to go back to ($time time)"; failed=1; }
+done
 try "Unknown option" "$signed" "$here/install.sh" --what
 exit $failed

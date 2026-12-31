@@ -73,8 +73,7 @@ jobs:
           APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          cp LICENSE dist/ && cp -R connectors/claude-code/skills/erudi-phone dist/skill
-          cd dist && zip -qr erudi-phone-macos.zip erudi-phone LICENSE THIRD-PARTY-LICENCES.txt skill
+          cp LICENSE dist/ && cd dist && zip -q erudi-phone-macos.zip erudi-phone LICENSE THIRD-PARTY-LICENCES.txt
           xcrun notarytool submit erudi-phone-macos.zip --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee result.txt
           grep -q "status: Accepted" result.txt
           shasum -a 256 erudi-phone-macos.zip > erudi-phone-macos.zip.sha256
