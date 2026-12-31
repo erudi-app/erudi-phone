@@ -115,6 +115,10 @@ async function listen($: EngineInterface): Promise<void> {
     for (const line of lines) {
       if (line.startsWith('{"event"')) {
         const { event: id, prompt: text } = JSON.parse(line)
+        if (text === undefined) {
+          $.ui.toast('Erudi Phone: the program is older than its plugin. Update it with scripts/install.sh')
+          continue
+        }
         void deliver($, { id, text })
       }
       else if (line.startsWith('{"call"')) calls = calls.then(() => live($, line)).catch(error => $.ui.log(`call: ${error}`))

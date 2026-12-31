@@ -42,6 +42,10 @@ We first filled the wait with a chain of small words: "Hmm. Let me see. Let me t
 
 "Wait" first worked with a list of phrases. People say it in a hundred ways, and also say "wait, one more thing" when they do not want to wait at all. The model now decides.
 
+## It checks itself
+
+One night, calls stopped working. The program saw FaceTime's banner, but no button in it. The Mac had restarted, and a setting nobody had heard of was off. Finding that took an hour of debugging, which no user should go through. So `erudi-phone check` knows every condition we have met, repairs what a program can repair, and names the exact switch for the rest. When you meet a new one, [please add it](../CONTRIBUTING.md).
+
 ## Dropped along the way
 
 - **Splitting answers into very short pieces** to speak sooner: the voice lost its tone. The first sentence goes alone, the rest together.

@@ -2,15 +2,14 @@
 
 What we plan, in order. Dates are not promised. Ideas and objections are welcome in the [issues](https://github.com/erudi-app/erudi-phone/issues).
 
-## 0.6: easy to install
+## 0.6: more than one agent
+
+Nearly there, see the [changelog](CHANGELOG.md): Codex, a guide to write a connector, and a check that repairs what it can.
+
+## 0.7: easy to install
 
 - A signed program to download, so that Rust is no longer needed.
 - FaceTime in English, tried on real calls. Then other languages, with your help.
-
-## 0.7: more than one agent
-
-- A short guide to write a connector, with what an agent must be able to do.
-- A connector for Codex.
 
 ## Later
 

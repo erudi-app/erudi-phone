@@ -79,9 +79,14 @@ Run `erudi-phone install` to apply. Give the ElevenLabs key a monthly limit; whe
 
 ## When something is wrong
 
+Start with `erudi-phone check`. It covers the permissions, the audio devices, the voices, the connection with your agent and a setting of macOS, repairs what it can, and gives the exact steps for the rest. The service also looks by itself every hour, and tells your agent when something breaks, so that you hear about it before you need a call.
+
+If the check is happy and something is still wrong:
+
 | What you notice | Try |
 |---|---|
 | It does not ring | `erudi-phone status`: `listening` must be true, so the session must have the plugin and the right name. Then read the `error` that `erudi-phone call` prints |
+| "macOS did not offer the call" | Look at the top right of the Mac's screen. If FaceTime shows its banner there, run `erudi-phone check`. If not, open FaceTime once and check the account |
 | It rings, then silence | The two devices in FaceTime's Video menu, and 48,000 Hz |
 | It does not hear you | The Microphone permission. In `~/.local/state/erudi-phone/service.log`, "heard N words" tells you what got through |
 | It never picks up | `answer_calls_from` must match the name in the banner exactly. Remove it, run `erudi-phone install` and call again: the log then shows what the banner says |

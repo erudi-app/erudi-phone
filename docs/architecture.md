@@ -60,6 +60,7 @@ sequenceDiagram
 | `src/voice.rs`, `src/recognizer.rs` | Voice messages, Whisper |
 | `src/service.rs` | The background service, the socket, a call from beginning to end |
 | `src/call.rs` | FaceTime's banner and buttons, the audio devices |
+| `src/check.rs` | What messages and calls need, and how to repair it |
 | `src/ear.rs` | When you start, pause and stop |
 | `src/live.rs` | Live transcription over a WebSocket |
 | `src/conversation.rs` | Who talks when. The heart of a call, without any audio or network |

@@ -50,7 +50,13 @@ git clone https://github.com/erudi-app/erudi-phone && cd erudi-phone
 scripts/install.sh "+15551234567"     # your own number, with its country code
 ```
 
-It is built on your Mac. Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, and paste `~/.local/opt/erudi-phone/erudi-phone`. Within ten seconds, `erudi-phone status` should say `"receiving":true`.
+It is built on your Mac. Then, in System Settings > Privacy & Security > **Full Disk Access**, click +, press ⇧⌘G, and paste `~/.local/opt/erudi-phone/erudi-phone`. Then see whether anything is missing:
+
+```bash
+erudi-phone check
+```
+
+It goes through everything messages and calls need, repairs what it can, and says what to do about the rest.
 
 Send a first message while you are at the Mac, because macOS asks once whether Erudi Phone may control Messages:
 
@@ -79,7 +85,8 @@ erudi-phone send "SHOP: tests pass. Ship now or wait for your review?"   # opens
 erudi-phone send --topic 3 "Monday's version."                           # follow-up
 erudi-phone send --no-reply "It is live."                                # plain information
 erudi-phone call "The migration failed. Shall I roll back?"              # rings, and says it once you have picked up and spoken
-erudi-phone status                                                       # open topics, health
+erudi-phone check                                                        # is everything there? repairs what it can
+erudi-phone status                                                       # open topics
 erudi-phone close 3                                                      # settled, no more reminders
 ```
 
