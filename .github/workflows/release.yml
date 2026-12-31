@@ -16,9 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - name: The tag and the program have the same version
+      - name: The tag, the program, the plugin and the changelog have the same version
         if: github.ref_type == 'tag'
-        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$version\"" Cargo.toml
+          grep -q "\"version\": \"$version\"" connectors/claude-code/.claude-plugin/plugin.json
+          grep -q "^## $version - " CHANGELOG.md
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin && rustup default stable
       - run: cargo test --locked
       - run: |

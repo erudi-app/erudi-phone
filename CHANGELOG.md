@@ -12,12 +12,14 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 ### Changed
 
-- The installation guide starts from nothing: the second Apple Account, where to sign in, and what to paste to your agent so that it does the rest.
+- Your agent installs everything with you, from the second Apple Account to the first call: the skill knows [how](connectors/claude-code/skills/erudi-phone/references/setup.md). Claude Code and Codex now share that skill. The guide starts from nothing too, and says what does not change on your Mac.
 
 ### Fixed
 
 - Calls stopped working after a restart of the Mac, because macOS hid the buttons of FaceTime. They are shown again by themselves. [What this changes on your Mac](docs/privacy.md#what-erudi-phone-can-access).
 - Adding a setting by hand could make the configuration unreadable: only what you set is written in it now.
+- An owner's email address with a hyphen was not recognised.
+- `erudi-phone check` no longer reports a missing agent while its connector is coming back.
 - A voice whose key is missing no longer makes the call fail: the macOS voice speaks instead.
 
 ## 0.5.0 - 2026-12-31

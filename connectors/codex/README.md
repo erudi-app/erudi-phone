@@ -2,7 +2,7 @@
 
 Your open Codex session texts and calls you, and your answers arrive in it.
 
-You need Codex 0.173 or newer, and [the program](../../README.md#install).
+You need Codex 0.173 or newer, and [the program](../../docs/install.md).
 
 **1. Name your session.** In Codex, type `/rename main`.
 
@@ -17,7 +17,7 @@ It says so once it is connected. Codex sessions live in a shared local server: a
 **3. Teach Codex when to use it.** From your copy of this repository:
 
 ```bash
-mkdir -p ~/.codex/skills && cp -r connectors/codex/skills/erudi-phone ~/.codex/skills/
+mkdir -p ~/.codex/skills && cp -r connectors/claude-code/skills/erudi-phone ~/.codex/skills/
 ```
 
 Then ask: *"Message me if you need a decision."*

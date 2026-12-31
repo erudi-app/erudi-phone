@@ -44,3 +44,12 @@ Between your last word and the first one of the agent, a breath and a small soun
 - For calls, say what you tried on a real phone, and on which macOS version.
 - No personal data in tests or logs: `+33600000000` and `Owner` will do.
 - MIT-compatible dependencies only.
+
+## Releases
+
+For maintainers. A version is a tag, and everything that goes with it is already on `main` when the tag is made: people read the README of the version they install.
+
+1. **One pull request prepares it**: the version in `Cargo.toml`, `Cargo.lock` and `connectors/claude-code/.claude-plugin/plugin.json`, the date in the [changelog](CHANGELOG.md), the roadmap, and the installation instructions (README, `references/setup.md` in the skill, `docs/install.md`, `docs/calls.md`) if they change.
+2. **Rehearse** from `main`: Actions > Release > Run workflow. It builds, signs and notarizes like the real one, and releases nothing. Download the result and try it on a Mac: messages, a call each way, `erudi-phone check`.
+3. **Tag**: `git tag v1.2.3 && git push origin v1.2.3`. Tags cannot be moved or deleted. A mistake means a new version.
+4. **Publish the draft** that the workflow prepared, once its notes say what changes for the reader.
