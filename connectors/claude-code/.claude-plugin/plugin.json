@@ -1,6 +1,6 @@
 {
   "name": "erudi-phone",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Your Claude Code session texts and calls your iPhone, and you answer it from there.",
   "license": "MIT",
   "userConfig": {

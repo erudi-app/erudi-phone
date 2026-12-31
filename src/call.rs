@@ -128,19 +128,23 @@ pub fn show_buttons() -> (bool, bool) {
     if library.is_null() {
         return (false, false);
     }
-    let (get, set) = unsafe { (libc::dlsym(library, c"_AXSApplicationAccessibilityEnabled".as_ptr()), libc::dlsym(library, c"_AXSApplicationAccessibilitySetEnabled".as_ptr())) };
-    if get.is_null() || set.is_null() {
+    let set = unsafe { libc::dlsym(library, c"_AXSApplicationAccessibilitySetEnabled".as_ptr()) };
+    if set.is_null() {
         return (false, false);
     }
-    let get: extern "C" fn() -> libc::c_int = unsafe { std::mem::transmute(get) };
     let set: extern "C" fn(libc::c_int) = unsafe { std::mem::transmute(set) };
-    if get() != 0 {
+    // Read from outside: the library remembers the value it had when this program started.
+    let on = || process::run(Command::new("/usr/bin/defaults").args(["read", "com.apple.Accessibility", "ApplicationAccessibilityEnabled"]), Duration::from_secs(5)).is_ok_and(|o| o.out.trim() == "1");
+    if on() {
         return (true, false);
     }
+    // For the same reason, "on" alone could change nothing.
+    set(0);
     set(1);
-    let on = get() != 0;
-    eprintln!("the buttons of calls were hidden, setting switched on: {on}");
-    (on, on)
+    std::thread::sleep(Duration::from_millis(300));
+    let repaired = on();
+    eprintln!("the buttons of calls were hidden, setting switched on: {repaired}");
+    (repaired, repaired)
 }
 
 #[link(name = "AVFoundation", kind = "framework")]
