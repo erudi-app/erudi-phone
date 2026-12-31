@@ -15,7 +15,7 @@ Your agent needs its own account, as a colleague would. That is how it can write
 2. **Messages, on the Mac.** In the app itself, not in System Settings: your iCloud account stays as it is. If your own account is there, sign out first: Messages > Settings > iMessage > Sign Out. Then sign in with the agent's account.
 3. **FaceTime, on the Mac**, for phone calls. The same: FaceTime > Settings > General > Sign Out, then sign in with the agent's account.
 4. **Say hello.** From your iPhone, send an iMessage to the agent's address, and answer it from the Mac. Both bubbles must be blue. Look at the number or address that the Mac shows for you: that is the one to give in step 2. Save the agent's address as a contact on your iPhone, which can otherwise silence its calls.
-5. **Two settings, on the Mac.** In Messages > Settings > iMessage, switch "Enable Messages in iCloud" off, or your old conversations can be copied to the agent's account. In your conversation with the agent, choose Conversation > Hide Alerts, or the Mac announces every message you send it.
+5. **Two settings, on the Mac.** In Messages > Settings > iMessage, switch "Enable Messages in iCloud" off, or your old conversations could be synced with an account you did not intend. When macOS asks, choose this Mac only, never all devices: that would stop the sync of your iPhone. In your conversation with the agent, choose Conversation > Hide Alerts, or the Mac announces every message you send it.
 
 ## 2. The program
 

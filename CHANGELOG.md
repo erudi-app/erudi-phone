@@ -10,7 +10,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 ### Fixed
 
-- Your notes to yourself, from before the agent had its own account, could be taken for the conversation with the agent. Its answers then went nowhere. They are now ignored.
+- Your notes to yourself, from before the agent had its own account, could be taken for the conversation with the agent. Its answers then went nowhere. They are now ignored. A Mac that has already recorded the wrong conversation needs `erudi-phone install --owner <your number or address>` once.
 
 ## 0.6.0 - 2026-12-31
 
