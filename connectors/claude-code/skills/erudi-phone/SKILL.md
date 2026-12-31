@@ -46,7 +46,7 @@ erudi-phone hangup
 - Hang up only when they say goodbye or ask for it: say goodbye, then `erudi-phone hangup`. On `still on the line`, listen first.
 - `no answer`: do not insist, send a message.
 - `needs_attention` tells about a problem and its `fix`. Do what you can, and give the user the steps for the rest.
-- `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed.
+- `call_ended` brings the transcript. If `voice_trouble` is set, tell them their voice service failed. If `voicemail` is true, a machine picked up: your message was not delivered. If it is urgent, you may call back once, right away: Do Not Disturb can let a second call within three minutes through. Otherwise, or if that fails, send a message. `still_connected` means that the call could not be hung up: ask the user to look at the Mac.
 
 ## Before anything irreversible
 

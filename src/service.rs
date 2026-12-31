@@ -153,6 +153,9 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
     }
     let c = core.clone();
     let talk = Conversation::start(player, tools.clone(), opening, config.fillers.clone(), config.away_words.clone(), Box::new(move |words| c.say_live(json!({"call": "said", "words": words}))));
+    if by == "agent" {
+        talk.may_reach_a_machine();
+    }
     core.set_call(Some(talk.clone()));
     core.say_live(json!({"call": "started", "by": by, "answer_in": config.answer_in, "model": config.call_model}));
     let lost = config.lost_agent.clone().unwrap_or_else(|| "I have lost the connection with the agent. I am hanging up, please send a message.".into());
@@ -175,14 +178,15 @@ fn converse(core: &Arc<Core>, config: &Config, opening: String, by: &str, connec
             }
             o.store(true, Ordering::SeqCst);
         });
-        talk.listen(early, heard, || over.load(Ordering::SeqCst));
-        if !call::hang_up() {
+        talk.listen(early, heard, || over.load(Ordering::SeqCst) || talk.reached_voicemail());
+        let hung_up = call::hang_up();
+        if !hung_up {
             eprintln!("the call could not be hung up");
         }
         core.say_live(json!({"call": "ended"}));
         drop(in_call);
         let at = core::iso(Mac { gate: None }.now());
-        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "called_by": by, "ended_at": at, "cost_usd": tools.cost(), "voice_trouble": tools.trouble(), "transcript": talk.transcript()})) {
+        if let Err(e) = core.report(&format!("call:{at}"), json!({"type": "call_ended", "called_by": by, "ended_at": at, "cost_usd": tools.cost(), "voice_trouble": tools.trouble(), "voicemail": talk.reached_voicemail(), "still_connected": !hung_up, "transcript": talk.transcript()})) {
             eprintln!("end of call: {e:#}");
         }
     });

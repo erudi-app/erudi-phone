@@ -5,6 +5,7 @@ use crate::speaker::{Player, Sentences};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -107,6 +108,21 @@ fn phantom(text: &str) -> bool {
     matches!(words_of(text).join(" ").as_str(), "thank you" | "see you later" | "oh my" | "thanks for watching")
 }
 
+/// An operator's voicemail, or a recorded greeting: it "answers" like a person. Only expressions that a machine says
+/// and a person does not: "sorry, it went to voicemail" is somebody who has called back.
+fn voicemail(text: &str) -> bool {
+    let words = format!(" {} ", words_of(text).join(" "));
+    ["transféré vers la messagerie", "transférée vers la messagerie", "transférer vers la messagerie", "que vous tentez de joindre", "que vous essayez de joindre",
+        "que vous cherchez à joindre", "après le bip", "après le signal sonore", "êtes sur la messagerie", "êtes sur le répondeur", "êtes bien sur la messagerie",
+        "êtes bien sur le répondeur", "votre correspondant n est pas", "been forwarded to voicemail", "been forwarded to voice mail", "been forwarded to an automated",
+        "you are trying to reach", "you re trying to reach", "after the tone", "after the beep", "at the tone", "reached the voicemail", "reached the voice mailbox",
+        "the number you have dialed"]
+        .iter().any(|known| words.contains(&format!(" {known} ")))
+}
+
+/// A machine talks first, sometimes in several sentences. Later, the words are those of the owner.
+const FIRST_WORDS: usize = 3;
+
 /// Speech to text, and text to sound. Tests replace them.
 pub trait Tools: Send + Sync {
     /// Sound of the owner's turn, as it comes.
@@ -180,6 +196,8 @@ pub struct Conversation {
     /// Everything said by both sides, for the summary given at the end.
     log: Mutex<Vec<Value>>,
     opening: Mutex<Option<String>>,
+    placed: AtomicBool,
+    machine: AtomicBool,
     clock: Mutex<Option<Instant>>,
     fillers: Vec<String>,
     /// Said when they have not come back, then before hanging up.
@@ -192,7 +210,7 @@ impl Conversation {
     pub fn start(player: Arc<Player>, tools: Arc<dyn Tools>, opening: String, fillers: Option<Vec<String>>, away_words: Option<Vec<String>>, tell: Box<dyn Fn(Value) + Send + Sync>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<()>();
         let turn = Turn { asked: 0, done: true, written: true, round: 0, waiting: VecDeque::new(), asked_at: None, fillers: 0, begun: None, quiet: Duration::ZERO, away: None, overheard: false, written_text: String::new(), unsaid: Vec::new(), cut_short: false, left: false, sentences: Sentences::default(), held: None, talking: false, said: String::new(), noticed: true };
-        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), clock: Mutex::default(), fillers: fillers.unwrap_or_else(|| FILLERS.map(String::from).to_vec()), away_words: away_words.filter(|w| w.len() == 2).unwrap_or_else(|| AWAY_WORDS.map(String::from).to_vec()), tell });
+        let this = Arc::new(Self { player, tools, turn: Mutex::new(turn), to_say: Mutex::new(tx), log: Mutex::default(), opening: Mutex::new(Some(opening).filter(|o| !o.trim().is_empty())), placed: AtomicBool::new(false), machine: AtomicBool::new(false), clock: Mutex::default(), fillers: fillers.unwrap_or_else(|| FILLERS.map(String::from).to_vec()), away_words: away_words.filter(|w| w.len() == 2).unwrap_or_else(|| AWAY_WORDS.map(String::from).to_vec()), tell });
         let voice = Arc::downgrade(&this);
         std::thread::spawn(move || {
             // Woken by new text, and often enough to follow what is being played.
@@ -559,7 +577,14 @@ impl Conversation {
             words["unreadable"] = true.into();
             self.log.lock().unwrap().push(json!({"owner": Value::Null, "unreadable": true}));
         } else if !text.is_empty() {
-            self.log.lock().unwrap().push(json!({"owner": text}));
+            let mut log = self.log.lock().unwrap();
+            let first = log.iter().filter(|said| said["owner"].is_string()).count() < FIRST_WORDS;
+            let machine = self.placed.load(Ordering::SeqCst) && first && voicemail(text);
+            log.push(json!({if machine { "machine" } else { "owner" }: text}));
+            if machine {
+                self.machine.store(true, Ordering::SeqCst);
+                return;
+            }
         }
         if let Some(opening) = self.opening.lock().unwrap().take() {
             // "Hello?", or a sound that could not be read: the message is ready, no need to think.
@@ -654,6 +679,16 @@ impl Conversation {
         self.queue(&mut self.turn.lock().unwrap(), text.into());
     }
 
+    /// We are the one who called: a machine may pick up.
+    pub fn may_reach_a_machine(&self) {
+        self.placed.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether a machine picked up instead of the owner. Nothing it said was passed on, and nothing more is said to it.
+    pub fn reached_voicemail(&self) -> bool {
+        self.machine.load(Ordering::SeqCst)
+    }
+
     pub fn transcript(&self) -> Vec<Value> {
         self.keep_said();
         self.log.lock().unwrap().clone()
@@ -726,6 +761,58 @@ mod tests {
             until(|| self.told.lock().unwrap().len() >= n);
             self.told.lock().unwrap()[n - 1].clone()
         }
+    }
+
+    #[test]
+    fn a_voicemail_is_not_the_owner() {
+        // The first three were heard on real calls.
+        for machine in ["Transféré vers la messagerie.", "transférer vers la messagerie.", "La personne que vous tentez de joindre n'est pas disponible.",
+            "Bonjour, vous êtes bien sur le répondeur de Sam.", "Your call has been forwarded to voicemail.", "The person you're trying to reach is not available.",
+            "Hi, it's Sam, leave me a message after the beep!"] {
+            assert!(voicemail(machine), "{machine}");
+        }
+        for person in ["Allô ?", "Hi, were you trying to reach me?", "Who are you trying to reach?", "Sorry, it went straight to voicemail, I was in a meeting.",
+            "Désolé, ça a basculé vers la messagerie.", "I can't talk, leave me a message.", "Je ne suis pas disponible, rappelle-moi.", ""] {
+            assert!(!voicemail(person), "{person}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_said_to_a_machine_and_its_words_are_not_the_owners() {
+        for (before, announcement) in [(None, "Transféré vers la messagerie."), (None, "La personne que vous tentez de joindre n'est pas disponible."), (Some("Allô ?"), "Enregistrez votre message après le bip sonore.")] {
+            let c = call("Tests pass. Ship it?");
+            c.talk.may_reach_a_machine();
+            if let Some(words) = before {
+                c.owner(words);
+                until(|| c.talk.player.busy());
+            }
+            c.owner(announcement);
+            until(|| c.talk.reached_voicemail());
+            assert!(c.told.lock().unwrap().is_empty(), "the agent has nobody to answer");
+            assert!(before.is_some() || !c.talk.player.busy(), "the message is not for a machine");
+            assert_eq!(c.talk.transcript().last().unwrap(), &json!({"machine": announcement}));
+        }
+    }
+
+    #[test]
+    fn an_announcement_means_nothing_when_the_owner_calls_or_later_on() {
+        let c = call("");
+        c.owner("La personne que vous tentez de joindre n'est pas disponible.");
+        c.told(1);
+        assert!(!c.talk.reached_voicemail(), "they called us");
+        let c = call("");
+        c.talk.may_reach_a_machine();
+        for n in 1..=3 {
+            c.owner("Regarde les tests du projet.");
+            let answer = c.told(n)["answer"].as_u64().unwrap();
+            c.agent(answer, "Je regarde.");
+            c.talk.from_agent(FromAgent::Done { answer });
+            until(|| c.talk.player.busy());
+            c.hear(1000);
+        }
+        c.owner("Ajoute la phrase après le bip dans le texte.");
+        c.told(4);
+        assert!(!c.talk.reached_voicemail(), "it is a conversation by now");
     }
 
     #[test]
