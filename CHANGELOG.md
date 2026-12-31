@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
+## Unreleased
+
+### Added
+
+- `keep_session`: the session that receives your messages opens again by itself when it is closed, and after a restart of the Mac. `reopen_others` does the same for the others after a restart.
+- A guide for your agent to become [an assistant that is always there](connectors/claude-code/skills/erudi-phone/references/assistant.md), with a role that you write together.
+
 ## 0.6.0 - 2026-12-31
 
 ### Added

@@ -257,6 +257,8 @@ pub fn run() -> Result<()> {
         c.keep_messages_open();
     });
     let c = core.clone();
+    let kept = config.clone();
+    std::thread::spawn(move || crate::keep::watch(&kept));
     std::thread::spawn(move || crate::voice::run(&c, &config));
     serve(core, &config::socket_path())
 }
