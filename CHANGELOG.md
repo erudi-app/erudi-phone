@@ -2,16 +2,6 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
-## Unreleased
-
-### Changed
-
-- Three lines to paste in Terminal start the installation, in a session that already has the right name and a folder of its own. The guides now cover what stopped us on a new Mac: which address your iPhone really writes from, Messages in iCloud, the password window of Full Disk Access, and alerts for your own messages.
-
-### Fixed
-
-- Your notes to yourself, from before the agent had its own account, could be taken for the conversation with the agent. Its answers then went nowhere. They are now ignored. A Mac that has already recorded the wrong conversation needs `erudi-phone install --owner <your number or address>` once.
-
 ## 0.6.0 - 2026-12-31
 
 ### Added
@@ -23,7 +13,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 ### Changed
 
-- Your agent installs everything with you, from the second Apple Account to the first call: the skill knows [how](connectors/claude-code/skills/erudi-phone/references/setup.md). Claude Code and Codex now share that skill. The guide starts from nothing too, and says what does not change on your Mac.
+- Your agent installs everything with you, from the second Apple Account to the first call: the skill knows [how](connectors/claude-code/skills/erudi-phone/references/setup.md). Claude Code and Codex now share that skill. Three lines to paste in Terminal start it. The guides start from nothing too, say what does not change on your Mac, and cover what stopped us on a new one.
 
 ### Fixed
 
@@ -31,6 +21,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 - A voicemail that picks up is no longer taken for the owner: Erudi Phone hangs up at once, and says so (`voicemail` in `call_ended`). French and English.
 - Adding a setting by hand could make the configuration unreadable: only what you set is written in it now.
 - An owner's email address with a hyphen was not recognised.
+- Your notes to yourself, from before the agent had its own account, could be taken for the conversation with the agent, and your answers were lost. A Mac that has already recorded the wrong conversation needs `erudi-phone install --owner <your number or address>` once.
 - `erudi-phone check` no longer reports a missing agent while its connector is coming back.
 - A voice whose key is missing no longer makes the call fail: the macOS voice speaks instead.
 
