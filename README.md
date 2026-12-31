@@ -137,7 +137,7 @@ Erudi Phone can read your Messages database, which is a lot to ask. It reads one
 
 ## Part of Erudi
 
-Erudi Phone is made by [Erudi](https://www.erudi.app), the sovereign, open source AI workspace. **[Erudi Desktop](https://github.com/erudi-app/erudi)** is its app for macOS, Windows and Linux: it runs open models on your own computer and lets you chat with them and with your documents. A connector between the two is on the [roadmap](ROADMAP.md).
+Erudi Phone is made by [Erudi](https://www.erudi.app), the ultimate open source AI workspace. **[Erudi Desktop](https://github.com/erudi-app/erudi)** is its app for macOS, Windows and Linux: it runs open models on your own computer and lets you chat with them and with your documents. A connector between the two is on the [roadmap](ROADMAP.md).
 
 ## Contribute
 
