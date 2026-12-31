@@ -52,14 +52,26 @@ Works with [Claude Code](https://code.claude.com) and [Codex](connectors/codex),
 
 ## Install
 
-**Your agent installs it with you.** Paste this into Claude Code or Codex, on the Mac:
+Install the plugin, and let your agent do the rest with you. In Claude Code, on the Mac:
 
 ```
-Set up Erudi Phone on this Mac with me. Download this skill with curl, read all of it, and follow it:
-https://raw.githubusercontent.com/erudi-app/erudi-phone/main/connectors/claude-code/skills/setup/SKILL.md
+/plugin install erudi-phone --marketplace erudi-app/erudi-phone
+/reload-plugins
+Set up Erudi Phone with me
 ```
 
-It does most of the work, and tells you exactly what to click for the rest: passwords, codes, Apple's terms and macOS permissions stay yours. You can read [the skill](connectors/claude-code/skills/setup/SKILL.md) first.
+<details><summary>In Codex</summary>
+
+```
+$skill-installer install https://github.com/erudi-app/erudi-phone/tree/main/connectors/claude-code/skills/erudi-phone
+Set up Erudi Phone with me
+```
+
+It is the same skill for both.
+
+</details>
+
+It does most of the work, and tells you exactly what to click for the rest: passwords, codes, Apple's terms and macOS permissions stay yours.
 
 **What people ask before they start:**
 
@@ -98,7 +110,7 @@ Erudi Phone can read your Messages database, which is a lot to ask. It reads one
 
 | | |
 |---|---|
-| [The setup skill](connectors/claude-code/skills/setup/SKILL.md) | What your agent follows to install everything with you |
+| [Setup, for your agent](connectors/claude-code/skills/erudi-phone/references/setup.md) | What it follows to install everything with you |
 | [Install by hand](docs/install.md) | Every step, without an agent |
 | [Set up phone calls](docs/calls.md) | Audio devices, permissions, voices, and what to do when it stays silent |
 | [Configuration](docs/configuration.md) | Every setting, and what we recommend |

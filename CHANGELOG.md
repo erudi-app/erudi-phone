@@ -12,7 +12,7 @@ Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor v
 
 ### Changed
 
-- A [setup skill](connectors/claude-code/skills/setup/SKILL.md): your agent installs everything with you, from the second Apple Account to the first call. The guide starts from nothing too, and says what does not change on your Mac.
+- Your agent installs everything with you, from the second Apple Account to the first call: the skill knows [how](connectors/claude-code/skills/erudi-phone/references/setup.md). Claude Code and Codex now share that skill. The guide starts from nothing too, and says what does not change on your Mac.
 
 ### Fixed
 

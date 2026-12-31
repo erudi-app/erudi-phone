@@ -43,12 +43,12 @@ claude plugin marketplace add erudi-app/erudi-phone
 claude plugin install erudi-phone@erudi
 ```
 
-Quit Claude Code, come back to the same conversation with `claude --continue`, name it with `/rename main`, and send it any message. That session now receives your answers. You can choose another name in the plugin's options.
+In the session that should receive your answers, type `/reload-plugins`, then `/rename main`, and send it any message. That session now receives your answers. You can choose another name in the plugin's options.
 
 **Codex** (0.173 or newer). Name the session with `/rename main`, then, from your copy of this repository:
 
 ```bash
-mkdir -p ~/.codex/skills && cp -r connectors/codex/skills/erudi-phone ~/.codex/skills/
+mkdir -p ~/.codex/skills && cp -r connectors/claude-code/skills/erudi-phone ~/.codex/skills/
 erudi-phone connect codex --session main     # in another terminal, keep it running
 ```
 

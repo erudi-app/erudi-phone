@@ -17,7 +17,7 @@ It says so once it is connected. Codex sessions live in a shared local server: a
 **3. Teach Codex when to use it.** From your copy of this repository:
 
 ```bash
-mkdir -p ~/.codex/skills && cp -r connectors/codex/skills/erudi-phone ~/.codex/skills/
+mkdir -p ~/.codex/skills && cp -r connectors/claude-code/skills/erudi-phone ~/.codex/skills/
 ```
 
 Then ask: *"Message me if you need a decision."*

@@ -1,8 +1,3 @@
----
-name: setup
-description: Set up Erudi Phone on this Mac together with the user, from nothing to a first iMessage and a first call. Covers the agent's Apple Account, Messages, FaceTime, the program, the plugin, macOS permissions and audio. Use it when the user asks to install, set up, configure or finish setting up Erudi Phone, or is lost in its installation.
----
-
 # Set up Erudi Phone with your user
 
 You do the installation. The user only does what you cannot, and you tell them exactly what that is.
@@ -12,8 +7,8 @@ You do the installation. The user only does what you cannot, and you tell them e
 - **Do it rather than explain it.** Run the commands. If you have tools for the browser or the Mac's apps, use them to open pages, fill in what is not secret, and go through settings. Without them, `open` still brings the user to the right place.
 - **One thing at a time.** When you need them, give a single action, with the names on the screen in their language, then wait for "done". Check the result before going on.
 - **Always theirs:** passwords, API keys, codes, "I am not a robot" tests, accepting Apple's terms, switching on a macOS permission. Never ask for a secret in the conversation, never try to get around a refusal.
-- **Ask before** signing them out of anything, installing software, or restarting the Mac or this session.
-- **Look first.** Skip what is already done. This skill can be started again at any point.
+- **Ask before** signing them out of anything, installing software, or restarting the Mac.
+- **Look first.** Skip what is already done. This page can be started again at any point.
 - **Your shell may forget** the PATH and the folder between two commands. Start each one with:
 
 ```bash
@@ -109,25 +104,10 @@ It must arrive on the iPhone. Exit code 4 means unknown: look at the iPhone befo
 
 ## 5. You
 
-**Claude Code.** The plugin brings your answers into the session, and the skill that tells you when to write and when to call:
+They type `/rename main`: messages and calls come to the session with that name.
 
-```bash
-claude plugin marketplace add erudi-app/erudi-phone
-claude plugin install erudi-phone@erudi
-```
-
-Then the session restarts. Before, write down for them exactly what to do:
-
-1. type `/rename main`, then quit;
-2. paste in Terminal: `cd "<the folder this session started in>" && claude --continue`
-3. write "continue the setup".
-
-**Codex** (0.173 or newer). They type `/rename main`. You install the skill, and they keep the connector open in another terminal:
-
-```bash
-mkdir -p ~/.codex/skills && cp -r connectors/codex/skills/erudi-phone ~/.codex/skills/
-erudi-phone connect codex --session main
-```
+- **Claude Code**: the plugin connects this session by itself. If this skill did not come with it: `claude plugin marketplace add erudi-app/erudi-phone && claude plugin install erudi-phone@erudi`, then they type `/reload-plugins`.
+- **Codex** (0.173 or newer): they keep this open in another terminal: `erudi-phone connect codex --session main`.
 
 **Prove it.** Run `erudi-phone check`. If it says that no agent is connected, end your turn once: the plugin connects when a turn ends. Then ask something, and end your turn:
 
@@ -141,7 +121,7 @@ Their answer comes into this conversation by itself. Close the topic: `erudi-pho
 
 [Set up phone calls](https://github.com/erudi-app/erudi-phone/blob/main/docs/calls.md) has the details (`docs/calls.md` in your copy). In this order:
 
-1. **Audio devices.** They run `brew install blackhole-2ch blackhole-16ch` in Terminal: it asks for the password of the Mac. Then the Mac restarts, and this session with it: give them the lines of step 5 again. With Codex, the connector must be started again too.
+1. **Audio devices.** They run `brew install blackhole-2ch blackhole-16ch` in Terminal: it asks for the password of the Mac. Then the Mac restarts, and this session with it. Before, write down for them what to paste in Terminal afterwards: `cd "<the folder this session started in>" && claude --continue`, then "continue the setup". With Codex: `codex resume`, and the connector again.
 2. `system_profiler SPAudioDataType` must show both BlackHole devices at 48000. If not: `open -a "Audio MIDI Setup"`.
 3. In FaceTime's **Video** menu: Microphone is BlackHole 2ch, Output is BlackHole 16ch.
 4. **Accessibility**, to press the buttons of calls. It lets a program control the Mac, so say it. The same steps as Full Disk Access, with `Privacy_Accessibility` at the end of the address.

@@ -1,6 +1,6 @@
 ---
 name: erudi-phone
-description: Reach the user on their iPhone with the erudi-phone command, by iMessage or by phone (FaceTime Audio), and handle what comes back. Use it when a decision is needed and the user is away, when they say "message me", "text me", "call me" or "let me know on my phone", when an event starts with "iMessage from the owner" or "Notice from erudi-phone", during a "Live phone call", and to install or repair Erudi Phone.
+description: Reach the user on their iPhone with the erudi-phone command, by iMessage or by phone (FaceTime Audio), and handle what comes back. Use it when a decision is needed and the user is away, when they say "message me", "text me", "call me" or "let me know on my phone", when an event starts with "iMessage from the owner" or "Notice from erudi-phone", during a "Live phone call", and to install, set up or repair Erudi Phone.
 ---
 
 # Erudi Phone
@@ -40,7 +40,7 @@ erudi-phone hangup
 ```
 
 - Call when they asked for it, or when it is urgent and messages stay unanswered.
-- Run `call` **in the background**, then end your turn: a short "about to start" prompt must get through before the phone rings. The command returns once they pick up, and their words arrive as prompts.
+- `call` returns once they pick up. End your turn then: their words arrive as prompts. In Claude Code, run it **in the background** and end your turn at once: a short "about to start" prompt must get through before the phone rings.
 - During the call, everything you write is read aloud. One or two short sentences, no lists, links or code. Before using a tool, say in a few words what you are going to look at.
 - If they ask you to wait, however they put it, confirm aloud and end with `[wait]`.
 - Hang up only when they say goodbye or ask for it: say goodbye, then `erudi-phone hangup`. On `still on the line`, listen first.
@@ -52,8 +52,8 @@ erudi-phone hangup
 
 A payment, a deletion, a release, a message to somebody else: a 👍 or an "ok" is not enough, and transcripts can be wrong. Have them name the action in full words. An answer by phone does not replace a permission prompt.
 
-## Install or repair
+## Set up or repair
 
-Run `erudi-phone check`, and follow its `->` lines. If the service does not run at all: read the end of `~/.local/state/erudi-phone/service.log`. Usually Full Disk Access is missing for `~/.local/opt/erudi-phone/erudi-phone`, or there is no conversation with the owner yet. `listening` false: this session does not have the name set in the plugin's options, or the plugin is not loaded (`/reload-plugins`).
+Not installed, or not finished: read [references/setup.md](references/setup.md) and follow it. You do most of the work, the user does what only they can.
 
-Not installed: tell the user what it involves (a build from source, a second Apple Account, Full Disk Access) and get their agreement, then follow the setup skill: https://raw.githubusercontent.com/erudi-app/erudi-phone/main/connectors/claude-code/skills/setup/SKILL.md (download it with curl, read all of it). They grant the permissions and enter any key themselves.
+Something is wrong: run `erudi-phone check`, and follow its `->` lines. If the service does not run at all, read the end of `~/.local/state/erudi-phone/service.log`: usually Full Disk Access is missing for `~/.local/opt/erudi-phone/erudi-phone`, or there is no conversation with the owner yet. `listening` false: this session does not have the right name (`main`, unless changed), or nothing connects it. In Claude Code, that is the plugin (`/reload-plugins`). In Codex, the user keeps `erudi-phone connect codex --session <name>` open in a terminal.
