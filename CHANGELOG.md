@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a minor version may change settings; the notes say so.
 
+## 0.7.1 - 2026-12-31
+
+The first version that arrives by itself. Nothing changes in use: it proves that updates work, and brings a library up to date.
+
 ## 0.7.0 - 2026-12-31
 
 ### Added
