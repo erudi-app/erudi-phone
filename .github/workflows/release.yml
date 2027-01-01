@@ -14,7 +14,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: The tag, the program, the plugin and the changelog have the same version
         if: github.ref_type == 'tag'
@@ -34,7 +34,7 @@ jobs:
         run: |
           cargo install --locked cargo-about --version 0.9.3 --features cli
           cargo about generate scripts/licences.hbs > dist/THIRD-PARTY-LICENCES.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: unsigned, path: dist }
   # Only Apple's tools run here.
   sign:
@@ -44,9 +44,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: unsigned, path: dist }
       - name: Sign
         env:
@@ -77,7 +77,7 @@ jobs:
           xcrun notarytool submit erudi-phone-macos.zip --apple-id "$APPLE_ID" --password "$APPLE_ID_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m | tee result.txt
           grep -q "status: Accepted" result.txt
           shasum -a 256 erudi-phone-macos.zip > erudi-phone-macos.zip.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: signed
           path: |
